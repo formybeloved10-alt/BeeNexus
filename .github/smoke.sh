@@ -7,6 +7,10 @@ APK=app/build/outputs/apk/debug/app-debug.apk
 TEST_APK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb install -r $APK
 adb install -r $TEST_APK
+echo "===== INSTRUMENTED RUNTIME TESTS ====="
+adb shell am instrument -w -r com.eclipse.client.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/instr.txt | grep -E "INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|OK \(|FAILURES|Tests run" | head -60
+TEST_OK=0
+grep -q "^OK (" /tmp/instr.txt && TEST_OK=1
 adb logcat -c
 (adb logcat -v time > /tmp/logcat.txt 2>&1 &)
 adb shell am start -W -n $PKG/com.eclipse.MainActivity
@@ -14,10 +18,6 @@ sleep 8
 echo "===== PROCESS AFTER LAUNCH ====="
 adb shell pidof $PKG || echo "PROCESS NOT RUNNING"
 adb logcat -d -b crash
-echo "===== INSTRUMENTED RUNTIME TESTS ====="
-adb shell am instrument -w -r com.eclipse.client.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/instr.txt | grep -E "INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|OK \(|FAILURES|Tests run" | head -60
-TEST_OK=0
-grep -q "^OK (" /tmp/instr.txt && TEST_OK=1
 echo "===== MONKEY ====="
 adb shell am start -n $PKG/com.eclipse.MainActivity
 sleep 4
