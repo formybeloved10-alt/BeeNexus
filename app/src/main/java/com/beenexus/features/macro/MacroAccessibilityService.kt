@@ -168,16 +168,16 @@ class MacroAccessibilityService : AccessibilityService() {
         val first = readHud()
         sessionId = appContainer.sessions.start(field, first?.honey, null)
 
-        // У улья или на поле? У улья видна надпись Make Honey.
-        val atHive = cfg.mode == MacroMode.FULL && (req.startAtHive || findText(HIVE_WORDS) != null)
-        if (atHive) {
-            MacroRuntime.log("Стою у улья — иду на поле. Камера должна смотреть на улей.")
-            travel(cfg, field!!, toField = true)
-        } else {
-            if (cfg.mode == MacroMode.FULL) {
-                MacroRuntime.log("Make Honey не видно — считаю, что стою на поле")
+        // «Полный цикл»: СТАРТ всегда у улья — сразу идём на выбранное поле, ничего не делая у улья.
+        // («Только сбор» — когда уже стоишь на поле.)
+        if (cfg.mode == MacroMode.FULL) {
+            if (findText(HIVE_WORDS) == null) {
+                MacroRuntime.log("Make Honey не вижу, но иду на поле: СТАРТ в полном цикле — от улья")
                 if (lastOcrText.isNotBlank()) MacroRuntime.log("На экране прочитал: $lastOcrText")
             }
+            MacroRuntime.log("Иду от улья на ${GameCatalog.field(field)?.name}")
+            travel(cfg, field!!, toField = true)
+        } else {
             placeSprinklers(cfg)
         }
 
