@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Eclipse" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/eclipse_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/eclipse_bg</item>
+        <item name="android:colorAccent">@color/eclipse_red</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

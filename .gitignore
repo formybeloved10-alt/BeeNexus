@@ -1,0 +1,9 @@
+.gradle/
+build/
+*/build/
+local.properties
+.idea/
+*.iml
+.cxx/
+*.keystore
+!app/eclipse-debug.keystore

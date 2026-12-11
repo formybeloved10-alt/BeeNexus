@@ -1,0 +1,64 @@
+name: ECLIPSE build
+
+on:
+  push:
+    branches: [eclipse]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Тест нативного рантайма Luau на хосте (лимиты, песочница, ошибки) — до сборки APK.
+      - name: Native runtime tests
+        run: |
+          cd app/src/main/cpp
+          L=luau
+          g++ -std=c++17 -O1 -w -I. -I$L/Common/include -I$L/Ast/include -I$L/Compiler/include -I$L/VM/include -I$L/VM/src \
+            $L/Common/src/*.cpp $L/Ast/src/*.cpp $L/Compiler/src/*.cpp $L/VM/src/*.cpp eclipse_runtime.cpp \
+            ../../test/cpp/runtime_test.cpp -o /tmp/runtime_test -lpthread
+          /tmp/runtime_test
+
+      - name: Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+
+      - name: Unit tests
+        run: ./gradlew testDebugUnitTest
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk Eclipse.apk && ls -la Eclipse.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eclipse-apk
+          path: Eclipse.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="eclipse-build-${{ github.run_number }}"
+          gh release create "$TAG" Eclipse.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "ECLIPSE 1.0.0 (сборка ${{ github.run_number }})" \
+            --notes "Debug APK ECLIPSE, собран GitHub Actions из коммита ${{ github.sha }} (ветка eclipse)." \
+            --latest=false
