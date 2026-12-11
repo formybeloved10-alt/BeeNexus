@@ -57,6 +57,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
         savedStateController.performRestore(null)
         super.onCreate()
         _running.value = true
+        appContainer.screenshots.attach("overlay")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -141,6 +142,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
                                 lifecycleScope.launch { container.settings.setOverlayExpanded(expanded) }
                             },
                             onOpenApp = this@OverlayService::openApp,
+                            actions = OverlayActions(container, container.appScope),
                             onClose = { stopSelf() }
                         )
                     }
@@ -183,6 +185,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     }
 
     override fun onDestroy() {
+        appContainer.screenshots.detach("overlay")
         overlayView?.let { v -> runCatching { windowManager?.removeView(v) } }
         overlayView = null
         params = null

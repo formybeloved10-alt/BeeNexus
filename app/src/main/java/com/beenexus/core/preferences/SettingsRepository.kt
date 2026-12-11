@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -17,6 +18,7 @@ import com.beenexus.features.besthive.domain.HivePreset
 import com.beenexus.features.smartfarm.domain.FarmGoal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 
@@ -32,7 +34,9 @@ data class AppSettings(
     val unavailableFields: Set<String> = emptySet(),
     val overlayOpacity: Float = 0.94f,
     /** Цель Adaptive Smart Farm. Режим ECO/BALANCED/MAX FARM общий с AUTO ITEMS ([boostMode]). */
-    val farmGoal: FarmGoal = FarmGoal.AUTO
+    val farmGoal: FarmGoal = FarmGoal.AUTO,
+    /** Автоимпорт скриншотов игры (мёд, пыльца, рюкзак, автозамеры). */
+    val autoImport: Boolean = false
 )
 
 data class OverlayPosition(val x: Int, val y: Int, val expanded: Boolean)
@@ -52,6 +56,8 @@ class SettingsRepository(private val context: Context) {
         val overlayY = intPreferencesKey("overlay_y")
         val overlayExpanded = booleanPreferencesKey("overlay_expanded")
         val farmGoal = stringPreferencesKey("farm_goal")
+        val autoImport = booleanPreferencesKey("auto_import")
+        val lastShot = longPreferencesKey("last_screenshot_seen")
     }
 
     private val data: Flow<Preferences> = context.dataStore.data.catch { e ->
@@ -68,7 +74,8 @@ class SettingsRepository(private val context: Context) {
             notifications = p[Keys.notifications] ?: true,
             unavailableFields = p[Keys.unavailableFields] ?: emptySet(),
             overlayOpacity = p[Keys.overlayOpacity] ?: 0.94f,
-            farmGoal = FarmGoal.fromName(p[Keys.farmGoal])
+            farmGoal = FarmGoal.fromName(p[Keys.farmGoal]),
+            autoImport = p[Keys.autoImport] ?: false
         )
     }
 
@@ -84,6 +91,15 @@ class SettingsRepository(private val context: Context) {
     suspend fun setConvertThreshold(v: Float) = context.dataStore.edit { it[Keys.threshold] = v.coerceIn(0.5f, 1f) }
     suspend fun setBoostMode(m: BoostMode) = context.dataStore.edit { it[Keys.boostMode] = m.name }
     suspend fun setHivePreset(p: HivePreset) = context.dataStore.edit { it[Keys.hivePreset] = p.name }
+    /** Включение автоимпорта: старые скриншоты не трогаем — отсчёт с текущего момента. */
+    suspend fun setAutoImport(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.autoImport] = enabled
+        if (enabled) it[Keys.lastShot] = System.currentTimeMillis()
+    }
+
+    suspend fun lastScreenshotSeen(): Long = data.first()[Keys.lastShot] ?: System.currentTimeMillis()
+    suspend fun setLastScreenshotSeen(t: Long) = context.dataStore.edit { it[Keys.lastShot] = t }
+
     suspend fun setFarmGoal(g: FarmGoal) = context.dataStore.edit { it[Keys.farmGoal] = g.name }
     suspend fun setReduceMotion(v: Boolean) = context.dataStore.edit { it[Keys.reduceMotion] = v }
     suspend fun setNotifications(v: Boolean) = context.dataStore.edit { it[Keys.notifications] = v }

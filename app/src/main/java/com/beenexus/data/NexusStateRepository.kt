@@ -64,7 +64,9 @@ data class NexusSnapshot(
     /** Adaptive Smart Farm AI: рейтинг, прогноз мёда/ч, объяснения, недостающие данные. */
     val adaptive: AdaptivePlan? = null,
     /** Последняя смена лучшего поля и её причина. */
-    val adaptiveChange: AdaptiveChange? = null
+    val adaptiveChange: AdaptiveChange? = null,
+    /** Инвентарь предметов (для быстрых бустов с панели). */
+    val inventory: Map<String, Int> = emptyMap()
 ) {
     /** Лучшее поле: по Adaptive AI, если он посчитан, иначе по базовому Smart Farm. Единое для всех модулей. */
     val topField: FieldRecommendation?
@@ -210,7 +212,8 @@ class NexusStateRepository(
             openSession = e.session,
             now = now,
             adaptive = adaptive,
-            adaptiveChange = changeTracker.lastChange
+            adaptiveChange = changeTracker.lastChange,
+            inventory = f.inventory
         )
     }
 

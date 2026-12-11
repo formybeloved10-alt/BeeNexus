@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,6 +32,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,7 @@ import com.beenexus.features.modules.moduleStatus
 import com.beenexus.features.shared.rememberNow
 import com.beenexus.features.smartfarm.honeyRange
 import com.beenexus.features.smartfarm.qualityColor
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -69,7 +72,8 @@ fun OverlayPanel(
     onDragEnd: () -> Unit,
     onExpandedChange: (Boolean) -> Unit,
     onOpenApp: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    actions: OverlayActions
 ) {
     val s by state.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(initiallyExpanded) }
@@ -90,7 +94,7 @@ fun OverlayPanel(
         if (!isExpanded) {
             Bubble(s, drag) { setExpanded(true) }
         } else {
-            ExpandedPanel(s, drag, onCollapse = { setExpanded(false) }, onOpenApp = onOpenApp, onClose = onClose)
+            ExpandedPanel(s, drag, onCollapse = { setExpanded(false) }, onOpenApp = onOpenApp, onClose = onClose, actions = actions)
         }
     }
 }
@@ -121,8 +125,14 @@ private fun Bubble(s: NexusSnapshot, drag: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit) {
+private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit, actions: OverlayActions) {
     val now = rememberNow()
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var showBoosts by remember { mutableStateOf(false) }
+    LaunchedEffect(feedback) {
+        if (feedback != null) { delay(3_000); feedback = null }
+    }
+    val say: (String) -> Unit = { feedback = it }
     val shape = RoundedCornerShape(22.dp)
     Column(
         Modifier
@@ -143,6 +153,32 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             PanelButton(Icons.AutoMirrored.Rounded.OpenInNew, "Открыть приложение", onOpenApp)
             PanelButton(Icons.Rounded.PowerSettingsNew, "Выключить панель", onClose, NexusColors.Danger)
         }
+
+        // Быстрые действия в одно касание (меняют только данные BEE NEXUS).
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            QuickChip(if (s.openSession == null) "▶ Сессия" else "■ Стоп", if (s.openSession == null) NexusColors.Success else NexusColors.Danger) {
+                actions.toggleSession(s, say)
+            }
+            QuickChip("⟳ Конверт", NexusColors.Blue) { actions.converted(say) }
+            QuickChip("⚡ Буст", NexusColors.Gold) { showBoosts = !showBoosts }
+        }
+        if (showBoosts) {
+            val list = actions.quickItems(s)
+            if (list.isEmpty()) {
+                Text("Нет предметов в инвентаре — укажи их в AUTO ITEMS.", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
+            } else list.forEach { (item, count) ->
+                Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(NexusColors.Glass)
+                        .clickable { actions.startBoost(item, s, say); showBoosts = false }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(item.name, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text("×$count · ${item.defaultMinutes} мин", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
+                }
+            }
+        }
+        feedback?.let { Text("✓ $it", style = MaterialTheme.typography.labelSmall, color = NexusColors.Success, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 
         val top = s.priorities.firstOrNull()
         Column(Modifier.clip(RoundedCornerShape(14.dp)).background(NexusColors.Violet.copy(alpha = 0.18f)).padding(10.dp)) {
@@ -214,6 +250,15 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             }
         }
     }
+}
+
+@Composable
+private fun RowScope.QuickChip(text: String, color: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    Box(
+        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.22f)).clickable(onClick = onClick)
+            .padding(vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) { Text(text, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, maxLines = 1) }
 }
 
 @Composable

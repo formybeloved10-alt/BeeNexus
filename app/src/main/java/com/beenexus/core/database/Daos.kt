@@ -201,3 +201,19 @@ abstract class PresetDao {
         return insert(entity.copy(active = true))
     }
 }
+
+@Dao
+interface SampleDao {
+    @Query("SELECT * FROM screen_samples WHERE takenAt >= :since ORDER BY takenAt")
+    suspend fun since(since: Long): List<ScreenSampleEntity>
+
+    @Query("SELECT * FROM screen_samples ORDER BY takenAt DESC LIMIT 1")
+    fun observeLatest(): Flow<ScreenSampleEntity?>
+
+    /** -1, если этот скриншот уже обработан. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: ScreenSampleEntity): Long
+
+    @Query("DELETE FROM screen_samples WHERE takenAt < :before")
+    suspend fun deleteOlder(before: Long)
+}

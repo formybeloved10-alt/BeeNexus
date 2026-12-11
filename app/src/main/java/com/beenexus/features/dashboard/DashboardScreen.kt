@@ -63,6 +63,7 @@ import com.beenexus.design.NexusTextField
 import com.beenexus.design.Pill
 import com.beenexus.design.SectionHeader
 import com.beenexus.design.StatTile
+import com.beenexus.features.autoimport.AutoImportCard
 import com.beenexus.features.shared.StartSessionDialog
 import com.beenexus.features.shared.StopSessionDialog
 import com.beenexus.features.shared.rememberNow
@@ -135,6 +136,8 @@ fun DashboardScreen(onOpenModule: (ModuleId) -> Unit, onOpenRoute: (String) -> U
                 }, Modifier.weight(1f), style = ButtonStyle.Secondary, icon = Icons.Rounded.Image)
             }
         }
+
+        item { AutoImportCard(compact = true) }
 
         item {
             val fill = p.bagFill

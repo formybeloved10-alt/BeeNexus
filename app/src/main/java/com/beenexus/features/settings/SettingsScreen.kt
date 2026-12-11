@@ -56,6 +56,7 @@ import com.beenexus.design.NexusSwitch
 import com.beenexus.design.Pill
 import com.beenexus.design.ScreenHeader
 import com.beenexus.design.SectionHeader
+import com.beenexus.features.autoimport.AutoImportCard
 import com.beenexus.features.autoitems.domain.BoostMode
 import com.beenexus.overlay.OverlayController
 import com.beenexus.overlay.OverlayService
@@ -118,6 +119,7 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { ScreenHeader("Settings") }
+        item { AutoImportCard() }
 
         item {
             GlassCard(accent = if (running) NexusColors.Success else null) {
@@ -210,7 +212,7 @@ fun SettingsScreen() {
             NexusButton("Сбросить все данные", { confirmReset = true }, Modifier.fillMaxWidth(), style = ButtonStyle.Danger, icon = Icons.Rounded.DeleteForever)
         }
         item {
-            Text("BEE NEXUS 1.2.0", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
+            Text("BEE NEXUS 1.3.0", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
         }
     }
 

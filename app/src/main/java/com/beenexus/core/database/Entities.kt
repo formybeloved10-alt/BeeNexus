@@ -1,6 +1,7 @@
 package com.beenexus.core.database
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "profile")
@@ -145,4 +146,15 @@ data class HivePresetEntity(
     val steps: String,
     val createdAt: Long,
     val active: Boolean
+)
+
+/** Значения, прочитанные со скриншота игры (автоимпорт). Источник для автозамеров. */
+@Entity(tableName = "screen_samples", indices = [Index(value = ["uri"], unique = true)])
+data class ScreenSampleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val takenAt: Long,
+    val honey: Long?,
+    val pollen: Long?,
+    val capacity: Long?,
+    val uri: String
 )

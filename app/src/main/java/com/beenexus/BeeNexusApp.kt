@@ -16,6 +16,7 @@ import com.beenexus.data.repository.RouteRepository
 import com.beenexus.data.repository.SessionRepository
 import com.beenexus.data.repository.StickerRepository
 import com.beenexus.data.repository.ToolRepository
+import com.beenexus.features.autoimport.ScreenshotAutoImporter
 import com.beenexus.features.autoitems.domain.BoostPlanner
 import com.beenexus.features.besthive.domain.BestHiveEngine
 import com.beenexus.features.bosshunter.domain.MobTimerEngine
@@ -52,6 +53,8 @@ class AppContainer(context: Context) {
     val mobEngine = MobTimerEngine()
     val boostPlanner = BoostPlanner()
     val adaptiveFarm = AdaptiveFarmEngine(smartFarm)
+
+    val screenshots = ScreenshotAutoImporter(appContext, appScope, profiles, database.sampleDao(), settings)
 
     val state = NexusStateRepository(
         appScope, profiles, settings, quests, items, mobs, stickers, presets, sessions, routes,

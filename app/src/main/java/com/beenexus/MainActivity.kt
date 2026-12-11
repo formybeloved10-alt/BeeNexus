@@ -12,4 +12,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { NexusApp() }
     }
+
+    // Автоимпорт скриншотов работает, пока приложение на экране (и пока запущена панель).
+    override fun onStart() {
+        super.onStart()
+        appContainer.screenshots.attach("activity")
+    }
+
+    override fun onStop() {
+        appContainer.screenshots.detach("activity")
+        super.onStop()
+    }
 }
