@@ -13,14 +13,26 @@ android {
         applicationId = "com.beenexus.app"
         minSdk = 29          // Android 10+
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.5.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables { useSupportLibrary = true }
     }
 
+    // Постоянный ключ подписи: без него каждая сборка CI подписывалась новым ключом,
+    // и обновление поверх старой версии не устанавливалось. Это debug-ключ, он не секретный.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("beenexus-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
         }

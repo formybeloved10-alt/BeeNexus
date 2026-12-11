@@ -4,12 +4,7 @@ set -x
 PKG=com.beenexus.app.debug
 NEW=app/build/outputs/apk/debug/app-debug.apk
 adb logcat -c
-if [ -f old.apk ]; then
-  adb install -r old.apk
-  adb shell am start -W -n $PKG/com.beenexus.MainActivity
-  sleep 8
-  adb shell input keyevent KEYCODE_HOME
-fi
+adb uninstall $PKG || true
 adb install -r $NEW
 adb logcat -c
 adb shell am start -W -n $PKG/com.beenexus.MainActivity
@@ -26,10 +21,21 @@ sleep 3
 echo "===== CRASHES AFTER MONKEY ====="
 adb logcat -d -b crash
 adb logcat -d | grep -E "AndroidRuntime|FATAL EXCEPTION" -A 40 | head -300
+echo "===== MACRO SERVICE ====="
+adb logcat -c
+adb shell settings put secure enabled_accessibility_services $PKG/com.beenexus.features.macro.MacroAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+sleep 6
+adb shell dumpsys accessibility | grep -i -E "beenexus|Bound services" | head -10
+adb shell pidof $PKG || echo "PROCESS NOT RUNNING AFTER MACRO ENABLE"
+adb logcat -d -b crash
+adb logcat -d | grep -E "FATAL EXCEPTION|MacroAccessibility" -A 30 | head -100
+
 echo "===== OVERLAY TEST ====="
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb logcat -c
-./gradlew connectedDebugAndroidTest --console=plain 2>&1 | tail -40
+adb uninstall $PKG || true
+./gradlew connectedDebugAndroidTest --console=plain 2>&1 | grep -vE '^\s+at ' | tail -40
 adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 echo "===== OVERLAY CRASHES ====="
 adb logcat -d -b crash

@@ -9,3 +9,4 @@
 .externalNativeBuild/
 .cxx/
 *.keystore
+!app/beenexus-debug.keystore

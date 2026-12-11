@@ -212,7 +212,7 @@ fun SettingsScreen() {
             NexusButton("Сбросить все данные", { confirmReset = true }, Modifier.fillMaxWidth(), style = ButtonStyle.Danger, icon = Icons.Rounded.DeleteForever)
         }
         item {
-            Text("BEE NEXUS 1.5.0", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
+            Text("BEE NEXUS 1.5.1", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
         }
     }
 
