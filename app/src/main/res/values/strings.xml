@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BEE NEXUS</string>
+    <string name="overlay_channel">Плавающая панель</string>
+    <string name="reminder_channel">Напоминания</string>
+    <string name="overlay_notification_title">BEE NEXUS — панель активна</string>
+    <string name="overlay_notification_text">Нажмите «Выключить», чтобы полностью убрать панель</string>
+    <string name="overlay_stop">Выключить</string>
+</resources>

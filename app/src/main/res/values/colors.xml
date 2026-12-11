@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nexus_graphite">#FF0B0B10</color>
+    <color name="nexus_purple">#FF1B1033</color>
+    <color name="nexus_violet">#FF8B5CF6</color>
+    <color name="nexus_gold">#FFF5C451</color>
+    <color name="ic_launcher_background">#FF120B22</color>
+</resources>
