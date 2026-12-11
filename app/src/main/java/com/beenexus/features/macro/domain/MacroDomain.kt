@@ -45,25 +45,31 @@ enum class GatherPattern(val title: String) {
  * одинакова, поэтому персонаж возвращается примерно в исходную точку и не уходит с поля.
  */
 object Patterns {
-    fun build(p: GatherPattern, size: Float): List<Move> {
+    /**
+     * Узор в плитках (как в Natro), время считается по скорости персонажа — при любой скорости
+     * узор покрывает одну и ту же площадь поля. [size] 1.0 ≈ большая часть обычного поля.
+     */
+    fun build(p: GatherPattern, size: Float, speed: Double = RouteParser.DEFAULT_SPEED): List<Move> {
         val k = size.coerceIn(0.4f, 2.5f)
-        fun ms(base: Int) = (base * k).roundToLong()
+        fun ms(tiles: Double) = RouteParser.tilesToMs(tiles * k, speed)
         return when (p) {
             GatherPattern.SNAKE -> {
-                val w = ms(1500); val s = ms(350)
+                // Змейка: 6 проходов поперёк поля со сдвигом, потом назад к началу — «вспахивает» полосу целиком.
+                val w = ms(14.0); val s = ms(2.5)
                 listOf(Move(Dir.RIGHT, w), Move(Dir.UP, s), Move(Dir.LEFT, w), Move(Dir.UP, s),
-                    Move(Dir.RIGHT, w), Move(Dir.UP, s), Move(Dir.LEFT, w), Move(Dir.DOWN, s * 3))
+                    Move(Dir.RIGHT, w), Move(Dir.UP, s), Move(Dir.LEFT, w), Move(Dir.UP, s),
+                    Move(Dir.RIGHT, w), Move(Dir.UP, s), Move(Dir.LEFT, w), Move(Dir.DOWN, s * 5))
             }
             GatherPattern.SQUARE -> {
-                val a = ms(1200)
+                val a = ms(10.0)
                 listOf(Move(Dir.UP, a), Move(Dir.RIGHT, a), Move(Dir.DOWN, a), Move(Dir.LEFT, a))
             }
             GatherPattern.CIRCLE -> {
-                val a = ms(450)
+                val a = ms(3.5)
                 listOf(Dir.UP, Dir.UP_RIGHT, Dir.RIGHT, Dir.DOWN_RIGHT, Dir.DOWN, Dir.DOWN_LEFT, Dir.LEFT, Dir.UP_LEFT).map { Move(it, a) }
             }
             GatherPattern.LINES -> {
-                val a = ms(1100); val s = ms(400)
+                val a = ms(12.0); val s = ms(3.0)
                 listOf(Move(Dir.UP, a), Move(Dir.DOWN, a), Move(Dir.RIGHT, s), Move(Dir.UP, a), Move(Dir.DOWN, a), Move(Dir.LEFT, s))
             }
         }

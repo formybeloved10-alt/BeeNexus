@@ -30,6 +30,7 @@ import com.beenexus.design.NexusProgress
 import com.beenexus.features.macro.MacroRequest
 import com.beenexus.features.macro.MacroRuntime
 import com.beenexus.features.macro.domain.MacroConfig
+import com.beenexus.features.macro.domain.GatherPattern
 import com.beenexus.features.macro.domain.MacroMode
 import com.beenexus.features.macro.domain.RouteParser
 
@@ -122,6 +123,18 @@ fun MacroTab(actions: OverlayActions, say: (String) -> Unit, onHide: () -> Unit,
             Text("Перед СТАРТОМ: встань у своего улья, камера смотрит на улей. Улей №1 — ближний к пушке; номер уточнится сам.",
                 style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
         }
+
+        // Как обходить поле во время сбора
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Узор", style = MaterialTheme.typography.labelMedium, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
+            val pats = GatherPattern.entries
+            Arrow("◀") { actions.updateMacro { it.copy(pattern = pats[(pats.indexOf(it.pattern) - 1 + pats.size) % pats.size]) } }
+            Text(" ${cfg.pattern.title} ", style = MaterialTheme.typography.titleSmall, color = NexusColors.Gold)
+            Arrow("▶") { actions.updateMacro { it.copy(pattern = pats[(pats.indexOf(it.pattern) + 1) % pats.size]) } }
+        }
+        Stepper("Размер узора", "×" + "%.2f".format(cfg.size),
+            minus = { actions.updateMacro { it.copy(size = (it.size - 0.25f).coerceAtLeast(0.5f)) } },
+            plus = { actions.updateMacro { it.copy(size = (it.size + 0.25f).coerceAtMost(2.5f)) } })
 
         // Спринклеры
         Stepper("Спринклеры", cfg.sprinklers.toString(),

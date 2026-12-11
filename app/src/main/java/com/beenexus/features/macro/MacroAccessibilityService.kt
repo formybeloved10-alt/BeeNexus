@@ -241,7 +241,8 @@ class MacroAccessibilityService : AccessibilityService() {
         val start = System.currentTimeMillis()
         var lastRead = 0L
         var missed = 0
-        val pattern = Patterns.build(cfg.pattern, cfg.size)
+        val pattern = Patterns.build(cfg.pattern, cfg.size, cfg.speed)
+        MacroRuntime.log("Сбор: узор «${cfg.pattern.title}», размер ×${"%.2f".format(cfg.size)}")
         while (coroutineContext.isActive) {
             for (move in pattern) {
                 runMove(cfg, move, taps = true)
