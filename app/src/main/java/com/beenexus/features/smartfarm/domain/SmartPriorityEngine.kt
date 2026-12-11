@@ -6,6 +6,7 @@ import com.beenexus.core.models.Item
 import com.beenexus.core.models.ModuleId
 import com.beenexus.core.models.Quest
 import com.beenexus.data.catalog.GameCatalog
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 enum class TaskKind(val title: String) {
@@ -16,7 +17,8 @@ enum class TaskKind(val title: String) {
     STICKER("Наклейки"),
     FIELD("Поле"),
     SPECIALIZATION("Специализация"),
-    DATA("Данные")
+    DATA("Данные"),
+    COOLDOWN("Кулдаун")
 }
 
 data class PriorityTask(
@@ -41,7 +43,9 @@ data class PriorityInput(
     val enabledModules: Set<ModuleId>,
     val now: Long,
     /** Объяснение от Adaptive Smart Farm (прогноз мёда и причина выбора). */
-    val topFieldNote: String? = null
+    val topFieldNote: String? = null,
+    /** Готовые к сбору диспенсеры (по отметкам игрока). */
+    val readyCooldowns: List<String> = emptyList()
 )
 
 /**
@@ -111,6 +115,15 @@ class SmartPriorityEngine(private val itemLookup: (String) -> Item? = GameCatalo
                     "Таймер возрождения истёк. Чем дольше перезарядка (${boss.respawnMinutes / 60} ч), тем ценнее не пропустить."
                 )
             }
+        }
+
+        if (ModuleId.AUTO_COLLECT in on && input.readyCooldowns.isNotEmpty()) {
+            tasks += PriorityTask(
+                TaskKind.COOLDOWN, "Забрать: ${input.readyCooldowns.take(3).joinToString()}" +
+                    if (input.readyCooldowns.size > 3) " и ещё ${input.readyCooldowns.size - 3}" else "",
+                45 + min(input.readyCooldowns.size * 3, 15),
+                "Перезарядка закончилась по вашим отметкам. Бесплатные ресурсы копятся только после сбора."
+            )
         }
 
         if (ModuleId.AUTO_STICKER in on && input.wantedStickers > 0) {

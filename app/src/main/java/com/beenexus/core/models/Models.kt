@@ -255,7 +255,7 @@ data class RouteEdge(val id: Long = 0, val from: String, val to: String, val sec
 enum class ModuleId(val title: String, val subtitle: String) {
     AUTO_FARM("AUTO FARM", "Планировщик фарма и история сессий"),
     AUTO_CONVERT("AUTO CONVERT", "Рюкзак и момент конвертации"),
-    AUTO_COLLECT("AUTO COLLECT", "Цели сбора, жетоны, способности"),
+    AUTO_COLLECT("AUTO COLLECT", "Кулдауны диспенсеров, цели, жетоны"),
     AUTO_QUEST("AUTO QUEST", "Задания, прогресс, приоритеты"),
     AUTO_MOB("AUTO MOB", "Таймеры мобов и история побед"),
     AUTO_DIG("AUTO DIG", "Инструменты и их эффективность"),
@@ -267,4 +267,29 @@ enum class ModuleId(val title: String, val subtitle: String) {
     companion object {
         fun fromName(name: String): ModuleId? = entries.firstOrNull { it.name == name }
     }
+}
+
+/** Диспенсер / объект с перезарядкой (справочное время, можно переопределить). */
+data class Dispenser(val id: String, val name: String, val cooldownMinutes: Int, val reward: String)
+
+data class CooldownStatus(
+    val dispenser: Dispenser,
+    val minutes: Int,
+    val lastUsed: Long?,
+    val readyAt: Long?,
+    val remainingMs: Long
+) {
+    val tracked: Boolean get() = lastUsed != null
+    val ready: Boolean get() = tracked && remainingMs == 0L
+}
+
+object CooldownEngine {
+    /** [used] — время последнего сбора по id, [overrides] — пользовательская перезарядка в минутах. */
+    fun statuses(list: List<Dispenser>, used: Map<String, Long>, overrides: Map<String, Int>, now: Long): List<CooldownStatus> =
+        list.map { d ->
+            val minutes = overrides[d.id] ?: d.cooldownMinutes
+            val last = used[d.id]?.takeIf { it > 0 }
+            val at = last?.let { it + minutes * 60_000L }
+            CooldownStatus(d, minutes, last, at, at?.let { (it - now).coerceAtLeast(0) } ?: 0L)
+        }.sortedWith(compareByDescending<CooldownStatus> { it.ready }.thenBy { if (it.tracked) it.remainingMs else Long.MAX_VALUE })
 }

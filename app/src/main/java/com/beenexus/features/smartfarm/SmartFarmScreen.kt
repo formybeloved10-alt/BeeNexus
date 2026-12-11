@@ -90,8 +90,8 @@ fun SmartFarmScreen(onOpenModule: (ModuleId) -> Unit, onOpenRoute: (String) -> U
             if (s.priorities.isEmpty()) {
                 item { EmptyState(Icons.Rounded.Grass, "Задач нет", "Включите модули и добавьте данные: рюкзак, задания, бусты, победы над боссами.") }
             }
-            items(s.priorities.withIndex().toList(), key = { "${it.index}-${it.value.title}" }) { (i, t) ->
-                GlassCard(accent = if (i == 0) NexusColors.Violet else null) {
+            items(s.priorities.withIndex().toList(), key = { "${it.value.kind}-${it.value.title}-${it.index}" }) { (i, t) ->
+                GlassCard(Modifier.animateItem(), accent = if (i == 0) NexusColors.Violet else null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("#${i + 1}", style = MaterialTheme.typography.titleMedium, color = NexusColors.Gold)
                         Spacer(Modifier.width(8.dp))
@@ -141,6 +141,7 @@ private fun kindColor(k: TaskKind) = when (k) {
     TaskKind.FIELD -> NexusColors.Success
     TaskKind.SPECIALIZATION -> NexusColors.Blue
     TaskKind.DATA -> NexusColors.Warning
+    TaskKind.COOLDOWN -> NexusColors.Gold
 }
 
 @Composable

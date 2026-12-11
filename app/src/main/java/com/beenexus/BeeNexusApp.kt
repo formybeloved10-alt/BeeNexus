@@ -6,6 +6,7 @@ import com.beenexus.core.common.ReminderScheduler
 import com.beenexus.core.database.BeeNexusDatabase
 import com.beenexus.core.preferences.SettingsRepository
 import com.beenexus.data.NexusStateRepository
+import com.beenexus.data.repository.CooldownRepository
 import com.beenexus.data.repository.GoalRepository
 import com.beenexus.data.repository.ItemRepository
 import com.beenexus.data.repository.MobRepository
@@ -46,6 +47,7 @@ class AppContainer(context: Context) {
     val tools = ToolRepository(database)
     val routes = RouteRepository(database)
     val presets = PresetRepository(database)
+    val cooldowns = CooldownRepository(database)
 
     val bestHive = BestHiveEngine()
     val smartFarm = SmartFarmEngine()
@@ -57,7 +59,7 @@ class AppContainer(context: Context) {
     val screenshots = ScreenshotAutoImporter(appContext, appScope, profiles, database.sampleDao(), settings)
 
     val state = NexusStateRepository(
-        appScope, profiles, settings, quests, items, mobs, stickers, presets, sessions, routes,
+        appScope, profiles, settings, quests, items, mobs, stickers, presets, sessions, routes, cooldowns,
         smartFarm, priority, mobEngine, adaptiveFarm
     )
 }

@@ -47,6 +47,14 @@ class OverlayActions(private val c: AppContainer, private val scope: CoroutineSc
         onDone("${item.name}: таймер ${item.defaultMinutes} мин" + (field?.let { " · ${GameCatalog.field(it)?.name}" } ?: ""))
     }
 
+    /** «Забрал» диспенсер прямо с панели: таймер + напоминание к готовности. */
+    fun markCooldown(st: com.beenexus.core.models.CooldownStatus, onDone: (String) -> Unit) = scope.launch {
+        c.cooldowns.markUsed(st.dispenser.id)
+        c.reminders.schedule("cd_${st.dispenser.id}", System.currentTimeMillis() + st.minutes * 60_000L,
+            "${st.dispenser.name} готов", "Перезарядка закончилась — можно забирать.")
+        onDone("${st.dispenser.name}: таймер ${st.minutes} мин")
+    }
+
     /** Поле для буста поля: лучшее подходящее по цвету из рекомендаций Adaptive AI. */
     private fun pickField(item: Item, s: NexusSnapshot): String? {
         val open = s.adaptive?.open?.map { it.field } ?: s.fieldRecs.filter { !it.locked }.map { it.field }

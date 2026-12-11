@@ -143,12 +143,12 @@ fun DashboardScreen(onOpenModule: (ModuleId) -> Unit, onOpenRoute: (String) -> U
             val fill = p.bagFill
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    StatTile("Honey", Format.compact(p.honey), Modifier.weight(1f), NexusColors.Gold, Icons.Rounded.Opacity)
-                    StatTile("Pollen", Format.compact(p.pollen), Modifier.weight(1f), NexusColors.Blue, Icons.Rounded.LocalFlorist)
+                    StatTile("Honey", Format.compact(p.honey), Modifier.weight(1f), NexusColors.Gold, Icons.Rounded.Opacity, numeric = p.honey)
+                    StatTile("Pollen", Format.compact(p.pollen), Modifier.weight(1f), NexusColors.Blue, Icons.Rounded.LocalFlorist, numeric = p.pollen)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     StatTile("Bag Capacity", Format.compact(p.bagCapacity), Modifier.weight(1f), NexusColors.Violet, Icons.Rounded.Inventory2,
-                        hint = fill?.let { "заполнено ${Format.percent(it)}" })
+                        hint = fill?.let { "заполнено ${Format.percent(it)}" }, numeric = p.bagCapacity)
                     StatTile("Hive Level", s.avgLevel?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "—", Modifier.weight(1f),
                         NexusColors.Gold, Icons.Rounded.Layers, hint = if (s.hive.isEmpty()) "добавьте пчёл" else "${s.hive.size} пчёл, ср. уровень")
                 }

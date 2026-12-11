@@ -1,5 +1,8 @@
 package com.beenexus.overlay
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +13,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
+import android.view.animation.OvershootInterpolator
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.app.NotificationCompat
@@ -51,6 +55,10 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     private var overlayView: ComposeView? = null
     private var params: WindowManager.LayoutParams? = null
     private var showRequested = false
+    private var snapAnimator: ValueAnimator? = null
+
+    /** Режим панели: кружок, развёрнутая панель или спрятанный язычок у края экрана. */
+    private val mode = MutableStateFlow(PanelMode.BUBBLE)
 
     override fun onCreate() {
         savedStateController.performAttach()
@@ -64,6 +72,10 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
         super.onStartCommand(intent, flags, startId)
         if (intent?.action == ACTION_STOP) {
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_TOGGLE_HIDE && overlayView != null) {
+            setMode(if (mode.value == PanelMode.HIDDEN) PanelMode.BUBBLE else PanelMode.HIDDEN)
             return START_NOT_STICKY
         }
         // startForeground вызывается сразу: этого требует startForegroundService().
@@ -89,6 +101,10 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
             this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        val hideIntent = PendingIntent.getService(
+            this, 3, Intent(this, OverlayService::class.java).setAction(ACTION_TOGGLE_HIDE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
         val openIntent = PendingIntent.getActivity(
             this, 2, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE
@@ -99,6 +115,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
             .setContentText(getString(R.string.overlay_notification_text))
             .setOngoing(true)
             .setContentIntent(openIntent)
+            .addAction(0, "Скрыть / показать", hideIntent)
             .addAction(0, getString(R.string.overlay_stop), stopIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -126,6 +143,8 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
                 y = pos.y
             }
             params = lp
+            mode.value = if (pos.expanded) PanelMode.EXPANDED else PanelMode.BUBBLE
+            val actions = OverlayActions(container, container.appScope)
             val view = ComposeView(this@OverlayService).apply {
                 setViewTreeLifecycleOwner(this@OverlayService)
                 setViewTreeSavedStateRegistryOwner(this@OverlayService)
@@ -135,14 +154,13 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
                     NexusTheme {
                         OverlayPanel(
                             state = container.state.snapshot,
-                            initiallyExpanded = pos.expanded,
+                            mode = mode,
+                            onModeChange = this@OverlayService::setMode,
                             onDrag = this@OverlayService::moveBy,
-                            onDragEnd = this@OverlayService::persistPosition,
-                            onExpandedChange = { expanded ->
-                                lifecycleScope.launch { container.settings.setOverlayExpanded(expanded) }
-                            },
+                            onDragEnd = this@OverlayService::onDragEnd,
+                            onSize = this@OverlayService::onPanelSize,
                             onOpenApp = this@OverlayService::openApp,
-                            actions = OverlayActions(container, container.appScope),
+                            actions = actions,
                             onClose = { stopSelf() }
                         )
                     }
@@ -158,16 +176,77 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
         }
     }
 
+    private fun screenSize(): Pair<Int, Int> {
+        val wm = windowManager
+        if (Build.VERSION.SDK_INT >= 30 && wm != null) {
+            val b = wm.currentWindowMetrics.bounds
+            return b.width() to b.height()
+        }
+        val m = resources.displayMetrics
+        return m.widthPixels to m.heightPixels
+    }
+
     private fun moveBy(dx: Float, dy: Float) {
         val view = overlayView ?: return
         val lp = params ?: return
-        val metrics = resources.displayMetrics
-        val (nx, ny) = OverlayGeometry.clamp(
-            lp.x + dx.toInt(), lp.y + dy.toInt(), view.width, view.height, metrics.widthPixels, metrics.heightPixels
-        )
+        snapAnimator?.cancel()
+        val (sw, sh) = screenSize()
+        val (nx, ny) = OverlayGeometry.clamp(lp.x + dx.toInt(), lp.y + dy.toInt(), view.width, view.height, sw, sh)
         lp.x = nx
         lp.y = ny
         runCatching { windowManager?.updateViewLayout(view, lp) }
+    }
+
+    /** Плавное перемещение окна к точке (пружинистое замедление). */
+    private fun animateTo(targetX: Int, targetY: Int, onEnd: () -> Unit = {}) {
+        val view = overlayView ?: return
+        val lp = params ?: return
+        snapAnimator?.cancel()
+        val sx = lp.x
+        val sy = lp.y
+        if (sx == targetX && sy == targetY) { onEnd(); return }
+        snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 320
+            interpolator = OvershootInterpolator(0.8f)
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                lp.x = (sx + (targetX - sx) * f).toInt()
+                lp.y = (sy + (targetY - sy) * f).toInt()
+                runCatching { windowManager?.updateViewLayout(view, lp) }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) = onEnd()
+            })
+            start()
+        }
+    }
+
+    /** После перетаскивания кружок и язычок прилипают к ближайшему краю, панель остаётся на месте. */
+    private fun onDragEnd() {
+        val view = overlayView ?: return
+        val lp = params ?: return
+        if (mode.value == PanelMode.EXPANDED) { persistPosition(); return }
+        val (sw, _) = screenSize()
+        animateTo(OverlayGeometry.snapToEdge(lp.x, view.width, sw), lp.y) { persistPosition() }
+    }
+
+    /** Размер содержимого изменился (развернули/свернули/спрятали) — держим окно в пределах экрана. */
+    private fun onPanelSize(w: Int, h: Int) {
+        val lp = params ?: return
+        val (sw, sh) = screenSize()
+        val target = when (mode.value) {
+            PanelMode.HIDDEN, PanelMode.BUBBLE -> OverlayGeometry.snapToEdge(lp.x, w, sw) to lp.y.coerceIn(0, (sh - h).coerceAtLeast(0))
+            PanelMode.EXPANDED -> OverlayGeometry.clamp(lp.x, lp.y, w, h, sw, sh)
+        }
+        animateTo(target.first, target.second) { persistPosition() }
+    }
+
+    private fun setMode(m: PanelMode) {
+        mode.value = m
+        if (m != PanelMode.HIDDEN) {
+            val expanded = m == PanelMode.EXPANDED
+            lifecycleScope.launch { appContainer.settings.setOverlayExpanded(expanded) }
+        }
     }
 
     private fun persistPosition() {
@@ -185,6 +264,8 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     }
 
     override fun onDestroy() {
+        snapAnimator?.cancel()
+        snapAnimator = null
         appContainer.screenshots.detach("overlay")
         overlayView?.let { v -> runCatching { windowManager?.removeView(v) } }
         overlayView = null
@@ -199,6 +280,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
         private const val CHANNEL_ID = "overlay"
         private const val NOTIFICATION_ID = 42
         const val ACTION_STOP = "com.beenexus.overlay.STOP"
+        const val ACTION_TOGGLE_HIDE = "com.beenexus.overlay.TOGGLE_HIDE"
 
         private val _running = MutableStateFlow(false)
         /** Состояние сервиса для экрана настроек (без ссылок на Context — без утечек). */

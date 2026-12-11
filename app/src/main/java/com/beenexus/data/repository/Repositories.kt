@@ -2,6 +2,7 @@ package com.beenexus.data.repository
 
 import com.beenexus.core.database.BeeNexusDatabase
 import com.beenexus.core.database.BoostEntity
+import com.beenexus.core.database.CooldownEntity
 import com.beenexus.core.database.DigToolEntity
 import com.beenexus.core.database.FarmSessionEntity
 import com.beenexus.core.database.GoalEntity
@@ -242,4 +243,24 @@ class PresetRepository(private val db: BeeNexusDatabase) {
         },
         steps.split("\n").filter { it.isNotBlank() }, createdAt, active
     )
+}
+
+class CooldownRepository(private val db: BeeNexusDatabase) {
+    val used: Flow<Map<String, Long>> = db.cooldownDao().observe().map { l -> l.filter { it.lastUsed > 0 }.associate { it.id to it.lastUsed } }
+    val overrides: Flow<Map<String, Int>> = db.cooldownDao().observe().map { l -> l.mapNotNull { e -> e.overrideMinutes?.let { e.id to it } }.toMap() }
+
+    suspend fun markUsed(id: String, at: Long = System.currentTimeMillis()) {
+        val cur = db.cooldownDao().get(id)
+        db.cooldownDao().upsert(CooldownEntity(id, at, cur?.overrideMinutes))
+    }
+
+    suspend fun reset(id: String) {
+        val cur = db.cooldownDao().get(id) ?: return
+        db.cooldownDao().upsert(cur.copy(lastUsed = 0))
+    }
+
+    suspend fun setOverride(id: String, minutes: Int?) {
+        val cur = db.cooldownDao().get(id)
+        db.cooldownDao().upsert(CooldownEntity(id, cur?.lastUsed ?: 0, minutes?.coerceIn(1, 60 * 24 * 7)))
+    }
 }

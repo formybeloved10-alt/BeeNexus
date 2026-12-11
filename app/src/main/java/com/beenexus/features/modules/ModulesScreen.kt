@@ -65,7 +65,7 @@ class ModulesViewModel(private val c: AppContainer) : ViewModel() {
 fun moduleStatus(id: ModuleId, s: NexusSnapshot): String = when (id) {
     ModuleId.AUTO_FARM -> s.openSession?.let { "Сессия идёт" } ?: (s.topField?.field?.name ?: "Нет данных улья")
     ModuleId.AUTO_CONVERT -> s.profile.bagFill?.let { "Рюкзак ${Format.percent(it)}" } ?: "Нет данных рюкзака"
-    ModuleId.AUTO_COLLECT -> "Цели сбора"
+    ModuleId.AUTO_COLLECT -> if (s.readyCooldowns.isEmpty()) "Кулдауны и цели" else "Готово к сбору: ${s.readyCooldowns.size}"
     ModuleId.AUTO_QUEST -> s.quests.count { !it.done }.let { if (it == 0) "Нет активных" else "Активных: $it" }
     ModuleId.AUTO_MOB -> s.mobStatuses.count { !it.mob.isBoss && it.lastKill != null && !it.ready }.let { if (it == 0) "Таймеров нет" else "Таймеров: $it" }
     ModuleId.AUTO_DIG -> "Инструменты"

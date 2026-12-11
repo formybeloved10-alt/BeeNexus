@@ -158,3 +158,11 @@ data class ScreenSampleEntity(
     val capacity: Long?,
     val uri: String
 )
+
+@Entity(tableName = "cooldowns")
+data class CooldownEntity(
+    @PrimaryKey val id: String,
+    /** 0 — ещё не собирали (есть только своё время перезарядки). */
+    val lastUsed: Long,
+    val overrideMinutes: Int?
+)

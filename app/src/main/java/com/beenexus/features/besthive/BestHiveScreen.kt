@@ -143,7 +143,7 @@ fun BestHiveScreen() {
         }
 
         items(s.hive, key = { "bee_${it.id}" }) { bee ->
-            BeeRow(bee, onChange = vm::updateBee, onRemove = { vm.removeBee(bee.id) })
+            BeeRow(bee, onChange = vm::updateBee, onRemove = { vm.removeBee(bee.id) }, modifier = Modifier.animateItem())
         }
 
         item {
@@ -318,9 +318,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.resultItems(
 }
 
 @Composable
-private fun BeeRow(bee: HiveBee, onChange: (HiveBee) -> Unit, onRemove: () -> Unit) {
+private fun BeeRow(bee: HiveBee, onChange: (HiveBee) -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
     val type = GameCatalog.bee(bee.typeId)
-    GlassCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+    GlassCard(modifier, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).clip(CircleShape).background(NexusColors.pollen(type?.color)))
             Spacer(Modifier.width(8.dp))

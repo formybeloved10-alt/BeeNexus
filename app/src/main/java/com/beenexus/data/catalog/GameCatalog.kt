@@ -7,6 +7,7 @@ import com.beenexus.core.models.BeeRole.CORE
 import com.beenexus.core.models.BeeRole.SUPPORT
 import com.beenexus.core.models.BeeRole.TOKEN
 import com.beenexus.core.models.BeeType
+import com.beenexus.core.models.Dispenser
 import com.beenexus.core.models.Field
 import com.beenexus.core.models.Item
 import com.beenexus.core.models.ItemKind
@@ -161,4 +162,19 @@ object GameCatalog {
 
     private val itemIndex = items.associateBy { it.id }
     fun item(id: String): Item? = itemIndex[id]
+
+    /** Перезарядки — справочные значения; игрок может указать своё время. */
+    val dispensers: List<Dispenser> = listOf(
+        Dispenser("wealth_clock", "Wealth Clock", 60, "Мёд и предметы"),
+        Dispenser("honey_dispenser", "Honey Dispenser", 60, "Мёд"),
+        Dispenser("treat_dispenser", "Treat Dispenser", 60, "Treats"),
+        Dispenser("blueberry_dispenser", "Blueberry Dispenser", 240, "Blueberries"),
+        Dispenser("strawberry_dispenser", "Strawberry Dispenser", 240, "Strawberries"),
+        Dispenser("coconut_dispenser", "Coconut Dispenser", 240, "Coconuts"),
+        Dispenser("ant_pass_dispenser", "Ant Pass Dispenser", 120, "Ant Pass"),
+        Dispenser("glue_dispenser", "Glue Dispenser", 22 * 60, "Glue"),
+        Dispenser("royal_jelly_dispenser", "Royal Jelly Dispenser", 22 * 60, "Royal Jelly")
+    )
+
+    fun dispenser(id: String): Dispenser? = dispensers.firstOrNull { it.id == id }
 }

@@ -1,6 +1,24 @@
 package com.beenexus.overlay
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Image
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.beenexus.design.LocalReduceMotion
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -64,20 +82,28 @@ import com.beenexus.features.smartfarm.qualityColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 
+/** Режимы плавающей панели. */
+enum class PanelMode { BUBBLE, EXPANDED, HIDDEN }
+
 @Composable
 fun OverlayPanel(
     state: StateFlow<NexusSnapshot>,
-    initiallyExpanded: Boolean,
+    mode: StateFlow<PanelMode>,
+    onModeChange: (PanelMode) -> Unit,
     onDrag: (Float, Float) -> Unit,
     onDragEnd: () -> Unit,
-    onExpandedChange: (Boolean) -> Unit,
+    onSize: (Int, Int) -> Unit,
     onOpenApp: () -> Unit,
     onClose: () -> Unit,
     actions: OverlayActions
 ) {
     val s by state.collectAsStateWithLifecycle()
-    var expanded by remember { mutableStateOf(initiallyExpanded) }
-    val setExpanded: (Boolean) -> Unit = { expanded = it; onExpandedChange(it) }
+    val current by mode.collectAsStateWithLifecycle()
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    // Сообщаем сервису итоговый размер после анимации — он плавно подвинет окно в пределы экрана.
+    LaunchedEffect(size, current) {
+        if (size != IntSize.Zero) { delay(140); onSize(size.width, size.height) }
+    }
     val drag = Modifier.pointerInput(Unit) {
         detectDragGestures(onDragEnd = onDragEnd, onDragCancel = onDragEnd) { change, amount ->
             change.consume()
@@ -86,37 +112,73 @@ fun OverlayPanel(
     }
 
     AnimatedContent(
-        targetState = expanded,
-        transitionSpec = { (fadeIn(tween(180)) + scaleIn(initialScale = 0.85f)) togetherWith (fadeOut(tween(120)) + scaleOut(targetScale = 0.85f)) },
+        targetState = current,
+        transitionSpec = {
+            (fadeIn(tween(220)) + scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)))
+                .togetherWith(fadeOut(tween(140)) + scaleOut(targetScale = 0.8f, animationSpec = tween(140)))
+                .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.85f, stiffness = 380f) })
+        },
         label = "overlay",
-        modifier = Modifier.alpha(s.settings.overlayOpacity)
-    ) { isExpanded ->
-        if (!isExpanded) {
-            Bubble(s, drag) { setExpanded(true) }
-        } else {
-            ExpandedPanel(s, drag, onCollapse = { setExpanded(false) }, onOpenApp = onOpenApp, onClose = onClose, actions = actions)
+        modifier = Modifier.alpha(s.settings.overlayOpacity).onSizeChanged { size = it }
+    ) { m ->
+        when (m) {
+            PanelMode.BUBBLE -> Bubble(s, drag) { onModeChange(PanelMode.EXPANDED) }
+            PanelMode.EXPANDED -> ExpandedPanel(
+                s, drag,
+                onCollapse = { onModeChange(PanelMode.BUBBLE) },
+                onHide = { onModeChange(PanelMode.HIDDEN) },
+                onOpenApp = onOpenApp, onClose = onClose, actions = actions
+            )
+            PanelMode.HIDDEN -> HiddenTab(drag) { onModeChange(PanelMode.BUBBLE) }
         }
+    }
+}
+
+/** Спрятанная панель: тонкий полупрозрачный язычок у края экрана. Нажми — панель вернётся. */
+@Composable
+private fun HiddenTab(drag: Modifier, onShow: () -> Unit) {
+    Box(
+        Modifier
+            .padding(vertical = 4.dp)
+            .size(width = 14.dp, height = 64.dp)
+            .then(drag)
+            .clip(RoundedCornerShape(7.dp))
+            .background(Brush.verticalGradient(listOf(NexusColors.Violet.copy(alpha = 0.75f), NexusColors.Blue.copy(alpha = 0.75f))))
+            .clickable(onClick = onShow),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(width = 3.dp, height = 22.dp).clip(CircleShape).background(NexusColors.Gold.copy(alpha = 0.9f)))
     }
 }
 
 @Composable
 private fun Bubble(s: NexusSnapshot, drag: Modifier, onClick: () -> Unit) {
     val top = s.priorities.firstOrNull()
+    val urgent = top != null && top.score >= 80
+    val reduce = LocalReduceMotion.current
+    val pulse = rememberInfiniteTransition(label = "pulse")
+    val scale by pulse.animateFloat(
+        initialValue = 1f,
+        targetValue = if (urgent && !reduce) 1.08f else 1f,
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulseScale"
+    )
     Box(contentAlignment = Alignment.TopEnd) {
         Box(
             Modifier
                 .padding(4.dp)
-                .size(56.dp)
+                .size(58.dp)
+                .scale(scale)
                 .then(drag)
                 .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(NexusColors.Violet, NexusColors.Blue)))
-                .border(2.dp, NexusColors.Gold.copy(alpha = 0.7f), CircleShape)
+                .border(2.dp, if (urgent) NexusColors.Danger else NexusColors.Gold.copy(alpha = 0.8f), CircleShape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(painterResource(R.drawable.ic_overlay), contentDescription = "Развернуть BEE NEXUS", tint = NexusColors.Gold, modifier = Modifier.size(26.dp))
+            Image(painterResource(R.drawable.ic_launcher_background), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            Image(painterResource(R.drawable.ic_launcher_foreground), "Развернуть BEE NEXUS", Modifier.matchParentSize().scale(1.45f))
         }
-        if (top != null && top.score >= 80) {
+        if (urgent) {
             Box(Modifier.size(18.dp).clip(CircleShape).background(NexusColors.Danger), contentAlignment = Alignment.Center) {
                 Text("!", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextPrimary)
             }
@@ -125,7 +187,7 @@ private fun Bubble(s: NexusSnapshot, drag: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit, actions: OverlayActions) {
+private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Unit, onHide: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit, actions: OverlayActions) {
     val now = rememberNow()
     var feedback by remember { mutableStateOf<String?>(null) }
     var showBoosts by remember { mutableStateOf(false) }
@@ -140,6 +202,7 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             .clip(shape)
             .background(Brush.verticalGradient(listOf(NexusColors.Graphite2, NexusColors.DeepPurple)))
             .border(1.dp, NexusColors.GlassBorder, shape)
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 420f))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -149,6 +212,7 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
                 Spacer(Modifier.width(4.dp))
                 Text("BEE NEXUS", style = MaterialTheme.typography.titleSmall, color = NexusColors.TextPrimary)
             }
+            PanelButton(Icons.Rounded.VisibilityOff, "Спрятать к краю", onHide)
             PanelButton(Icons.Rounded.Remove, "Свернуть", onCollapse)
             PanelButton(Icons.AutoMirrored.Rounded.OpenInNew, "Открыть приложение", onOpenApp)
             PanelButton(Icons.Rounded.PowerSettingsNew, "Выключить панель", onClose, NexusColors.Danger)
@@ -162,7 +226,8 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             QuickChip("⟳ Конверт", NexusColors.Blue) { actions.converted(say) }
             QuickChip("⚡ Буст", NexusColors.Gold) { showBoosts = !showBoosts }
         }
-        if (showBoosts) {
+        AnimatedVisibility(showBoosts, enter = expandVertically(spring(stiffness = 500f)) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val list = actions.quickItems(s)
             if (list.isEmpty()) {
                 Text("Нет предметов в инвентаре — укажи их в AUTO ITEMS.", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
@@ -175,6 +240,22 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
                 ) {
                     Text(item.name, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
                     Text("×$count · ${item.defaultMinutes} мин", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
+                }
+            }
+          }
+        }
+        val readyCds = if (ModuleId.AUTO_COLLECT in s.settings.enabledModules) s.readyCooldowns else emptyList()
+        if (readyCds.isNotEmpty()) {
+            Text("ГОТОВО К СБОРУ — нажми после сбора", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
+            readyCds.take(3).forEach { cd ->
+                Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(NexusColors.Success.copy(alpha = 0.16f))
+                        .clickable { actions.markCooldown(cd, say) }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("✓ ${cd.dispenser.name}", style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text("забрал", style = MaterialTheme.typography.labelSmall, color = NexusColors.Success)
                 }
             }
         }

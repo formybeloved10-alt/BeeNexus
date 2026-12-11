@@ -1,6 +1,20 @@
 package com.beenexus.design
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import com.beenexus.core.common.Format
+import kotlinx.coroutines.delay
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -59,21 +73,59 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Фон всего приложения: графит → глубокий фиолетовый с мягким свечением. */
+/** Фон всего приложения: графит → глубокий фиолетовый с медленно плывущим свечением. */
 @Composable
 fun NexusBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+    val reduce = LocalReduceMotion.current
+    val transition = rememberInfiniteTransition(label = "bg")
+    val phase by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Reverse),
+        label = "bgPhase"
+    )
     Box(
         modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(NexusColors.Graphite, NexusColors.Graphite, NexusColors.DeepPurple)))
-            .background(
-                Brush.radialGradient(
-                    listOf(NexusColors.Violet.copy(alpha = 0.18f), Color.Transparent),
-                    radius = 900f
-                )
-            ),
+            .drawBehind {
+                val p = if (reduce) 0.5f else phase   // читается при отрисовке — без лишних рекомпозиций
+                val violet = Offset(size.width * (0.15f + 0.7f * p), size.height * 0.12f)
+                val blue = Offset(size.width * (0.85f - 0.6f * p), size.height * 0.78f)
+                drawCircle(Brush.radialGradient(listOf(NexusColors.Violet.copy(alpha = 0.20f), Color.Transparent), violet, size.width * 0.9f),
+                    radius = size.width * 0.9f, center = violet)
+                drawCircle(Brush.radialGradient(listOf(NexusColors.Blue.copy(alpha = 0.10f), Color.Transparent), blue, size.width * 0.8f),
+                    radius = size.width * 0.8f, center = blue)
+            },
         content = content
     )
+}
+
+/** Плавное появление элемента: снизу вверх с затуханием, с задержкой по индексу (каскад). */
+fun Modifier.appear(index: Int = 0, distance: Float = 48f): Modifier = composed {
+    val reduce = LocalReduceMotion.current
+    val progress = remember { Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!reduce) {
+            delay(index * 55L)
+            progress.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 260f))
+        }
+    }
+    graphicsLayer {
+        alpha = progress.value.coerceIn(0f, 1f)
+        translationY = (1f - progress.value) * distance
+    }
+}
+
+/** Число, которое плавно «досчитывает» до нового значения. */
+@Composable
+fun animatedCompact(value: Long?): String {
+    val reduce = LocalReduceMotion.current
+    if (value == null) return "—"
+    val anim = remember { Animatable(if (reduce) value.toFloat() else 0f) }
+    LaunchedEffect(value) {
+        if (reduce) anim.snapTo(value.toFloat()) else anim.animateTo(value.toFloat(), tween(900, easing = FastOutSlowInEasing))
+    }
+    return Format.compact(anim.value.toLong())
 }
 
 private val glassBorder = Brush.linearGradient(
@@ -87,6 +139,7 @@ fun GlassCard(
     onClick: (() -> Unit)? = null,
     accent: Color? = null,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    animateIn: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -95,6 +148,7 @@ fun GlassCard(
     val scale by animateFloatAsState(if (pressed) 0.98f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "cardScale")
     Column(
         modifier
+            .then(if (animateIn) Modifier.appear(distance = 28f) else Modifier)
             .scale(scale)
             .clip(shape)
             .background(
@@ -142,7 +196,8 @@ fun ScreenHeader(title: String, subtitle: String? = null, onBack: (() -> Unit)? 
 }
 
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, accent: Color = NexusColors.Violet, icon: ImageVector? = null, hint: String? = null) {
+fun StatTile(label: String, value: String, modifier: Modifier = Modifier, accent: Color = NexusColors.Violet, icon: ImageVector? = null, hint: String? = null, numeric: Long? = null) {
+    val shown = if (numeric != null) animatedCompact(numeric) else value
     GlassCard(modifier, accent = accent, contentPadding = PaddingValues(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
@@ -154,7 +209,7 @@ fun StatTile(label: String, value: String, modifier: Modifier = Modifier, accent
             Text(label, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.height(8.dp))
-        Text(value, style = MaterialTheme.typography.titleLarge, color = NexusColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(shown, style = MaterialTheme.typography.titleLarge, color = NexusColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = NexusColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

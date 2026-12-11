@@ -2,6 +2,8 @@ package com.beenexus.data
 
 import com.beenexus.core.common.Format
 import com.beenexus.core.models.ActiveBoost
+import com.beenexus.core.models.CooldownEngine
+import com.beenexus.core.models.CooldownStatus
 import com.beenexus.core.models.DataSource
 import com.beenexus.core.models.RouteEdge
 import com.beenexus.core.models.FarmSession
@@ -13,6 +15,7 @@ import com.beenexus.core.models.Sticker
 import com.beenexus.core.preferences.AppSettings
 import com.beenexus.core.preferences.SettingsRepository
 import com.beenexus.data.catalog.GameCatalog
+import com.beenexus.data.repository.CooldownRepository
 import com.beenexus.data.repository.ItemRepository
 import com.beenexus.data.repository.MobRepository
 import com.beenexus.data.repository.PresetRepository
@@ -66,8 +69,11 @@ data class NexusSnapshot(
     /** Последняя смена лучшего поля и её причина. */
     val adaptiveChange: AdaptiveChange? = null,
     /** Инвентарь предметов (для быстрых бустов с панели). */
-    val inventory: Map<String, Int> = emptyMap()
+    val inventory: Map<String, Int> = emptyMap(),
+    /** Кулдауны диспенсеров по отметкам игрока. */
+    val cooldowns: List<CooldownStatus> = emptyList()
 ) {
+    val readyCooldowns: List<CooldownStatus> get() = cooldowns.filter { it.ready }
     /** Лучшее поле: по Adaptive AI, если он посчитан, иначе по базовому Smart Farm. Единое для всех модулей. */
     val topField: FieldRecommendation?
         get() {
@@ -90,7 +96,8 @@ private data class Extra(
 )
 
 private data class FarmData(
-    val sessions: List<FarmSession>, val edges: List<RouteEdge>, val inventory: Map<String, Int>
+    val sessions: List<FarmSession>, val edges: List<RouteEdge>, val inventory: Map<String, Int>,
+    val cooldownUsed: Map<String, Long>, val cooldownOverrides: Map<String, Int>
 )
 
 class NexusStateRepository(
@@ -104,6 +111,7 @@ class NexusStateRepository(
     presets: PresetRepository,
     sessions: SessionRepository,
     routes: RouteRepository,
+    cooldowns: CooldownRepository,
     private val smartFarm: SmartFarmEngine,
     private val priority: SmartPriorityEngine,
     private val mobEngine: MobTimerEngine,
@@ -131,7 +139,9 @@ class NexusStateRepository(
         mobStatuses, stickers.stickers, presets.presets, sessions.open, ticker
     ) { st, stk, pr, open, now -> Extra(st, stk, pr.firstOrNull { it.active }, open, now) }
 
-    private val farmData: Flow<FarmData> = combine(sessions.sessions, routes.edges, items.inventory) { s, r, i -> FarmData(s, r, i) }
+    private val farmData: Flow<FarmData> = combine(
+        sessions.sessions, routes.edges, items.inventory, cooldowns.used, cooldowns.overrides
+    ) { s, r, i, u, o -> FarmData(s, r, i, u, o) }
 
     /** Любое изменение данных (улей, бусты, задания, замеры, настройки) или тик таймера → пересчёт. */
     val snapshot: StateFlow<NexusSnapshot> = combine(core, extra, farmData) { c, e, f -> build(c, e, f) }
@@ -171,6 +181,7 @@ class NexusStateRepository(
                 now
             ) { id -> GameCatalog.field(id)?.name ?: "—" }
         }
+        val cds = CooldownEngine.statuses(GameCatalog.dispensers, f.cooldownUsed, f.cooldownOverrides, now)
         val best = adaptive?.best
         val topRec = recs.firstOrNull { !it.locked && it.field.id == best?.field?.id } ?: recs.firstOrNull { !it.locked }
         val topNote = best?.let { b ->
@@ -195,7 +206,8 @@ class NexusStateRepository(
                 allFields = recs,
                 enabledModules = enabled,
                 now = now,
-                topFieldNote = topNote
+                topFieldNote = topNote,
+                readyCooldowns = cds.filter { it.ready }.map { it.dispenser.name }
             )
         )
         return NexusSnapshot(
@@ -213,7 +225,8 @@ class NexusStateRepository(
             now = now,
             adaptive = adaptive,
             adaptiveChange = changeTracker.lastChange,
-            inventory = f.inventory
+            inventory = f.inventory,
+            cooldowns = cds
         )
     }
 

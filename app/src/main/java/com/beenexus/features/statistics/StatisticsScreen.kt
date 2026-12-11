@@ -60,7 +60,9 @@ data class StatsState(
     val kills: List<MobKill> = emptyList(),
     val boosts: List<ActiveBoost> = emptyList(),
     val tools: List<DigTool> = emptyList(),
-    val loaded: Boolean = false
+    val loaded: Boolean = false,
+    /** Мёд по скриншотам за последние сутки (автоимпорт): (время, мёд). */
+    val honeyTrend: List<Pair<Long, Long>> = emptyList()
 ) {
     val closed get() = sessions.filter { !it.isOpen }
     val totalTimeMs get() = closed.sumOf { it.durationMs(it.endedAt ?: 0) }
@@ -75,8 +77,11 @@ data class StatsState(
 }
 
 class StatisticsViewModel(private val c: AppContainer) : ViewModel() {
-    val state: StateFlow<StatsState> = combine(c.sessions.sessions, c.mobs.kills, c.items.boosts, c.tools.tools) { s, k, b, t ->
-        StatsState(s, k, b, t, loaded = true)
+    val state: StateFlow<StatsState> = combine(
+        c.sessions.sessions, c.mobs.kills, c.items.boosts, c.tools.tools,
+        c.database.sampleDao().observeSince(System.currentTimeMillis() - 24 * 3_600_000L)
+    ) { s, k, b, t, samples ->
+        StatsState(s, k, b, t, loaded = true, honeyTrend = samples.mapNotNull { e -> e.honey?.let { e.takenAt to it } })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatsState())
 
     fun deleteSession(id: Long) = viewModelScope.launch { c.sessions.delete(id) }
@@ -113,6 +118,16 @@ fun StatisticsScreen() {
                         hint = "по ${st.measured.size} сесс.")
                     StatTile("Мёд / час", Format.compact(st.honeyPerHour), Modifier.weight(1f), NexusColors.Gold)
                 }
+            }
+        }
+
+        if (st.honeyTrend.size >= 2) item {
+            GlassCard(accent = NexusColors.Gold) {
+                val first = st.honeyTrend.first().second
+                val last = st.honeyTrend.last().second
+                SectionHeader("Мёд за сутки", "по ${st.honeyTrend.size} скриншотам (автоимпорт)")
+                Text((if (last >= first) "+" else "") + Format.compact(last - first), style = MaterialTheme.typography.headlineSmall, color = NexusColors.Gold)
+                HoneyLine(st.honeyTrend)
             }
         }
 
@@ -204,5 +219,24 @@ private fun HoneyChart(values: List<Double>) {
                 cornerRadius = CornerRadius(8f, 8f)
             )
         }
+    }
+}
+
+@Composable
+private fun HoneyLine(points: List<Pair<Long, Long>>) {
+    val t0 = points.first().first
+    val t1 = points.last().first.coerceAtLeast(t0 + 1)
+    val minH = points.minOf { it.second }
+    val maxH = points.maxOf { it.second }.coerceAtLeast(minH + 1)
+    Canvas(Modifier.fillMaxWidth().height(120.dp)) {
+        val path = androidx.compose.ui.graphics.Path()
+        points.forEachIndexed { i, (t, h) ->
+            val x = (t - t0).toFloat() / (t1 - t0) * size.width
+            val y = size.height - (h - minH).toFloat() / (maxH - minH) * size.height
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            drawCircle(NexusColors.Gold, radius = 4f, center = Offset(x, y))
+        }
+        drawPath(path, Brush.horizontalGradient(listOf(NexusColors.Violet, NexusColors.Gold)),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 5f, cap = androidx.compose.ui.graphics.StrokeCap.Round))
     }
 }

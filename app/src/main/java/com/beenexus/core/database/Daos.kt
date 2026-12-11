@@ -207,6 +207,9 @@ interface SampleDao {
     @Query("SELECT * FROM screen_samples WHERE takenAt >= :since ORDER BY takenAt")
     suspend fun since(since: Long): List<ScreenSampleEntity>
 
+    @Query("SELECT * FROM screen_samples WHERE takenAt >= :since ORDER BY takenAt")
+    fun observeSince(since: Long): Flow<List<ScreenSampleEntity>>
+
     @Query("SELECT * FROM screen_samples ORDER BY takenAt DESC LIMIT 1")
     fun observeLatest(): Flow<ScreenSampleEntity?>
 
@@ -216,4 +219,16 @@ interface SampleDao {
 
     @Query("DELETE FROM screen_samples WHERE takenAt < :before")
     suspend fun deleteOlder(before: Long)
+}
+
+@Dao
+interface CooldownDao {
+    @Query("SELECT * FROM cooldowns")
+    fun observe(): Flow<List<CooldownEntity>>
+
+    @Query("SELECT * FROM cooldowns WHERE id = :id")
+    suspend fun get(id: String): CooldownEntity?
+
+    @Upsert
+    suspend fun upsert(entity: CooldownEntity)
 }

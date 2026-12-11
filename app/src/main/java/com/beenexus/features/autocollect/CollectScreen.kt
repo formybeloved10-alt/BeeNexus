@@ -1,5 +1,12 @@
 package com.beenexus.features.autocollect
 
+import android.widget.Toast
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.platform.LocalContext
+import com.beenexus.core.models.CooldownStatus
+import com.beenexus.data.NexusSnapshot
+import com.beenexus.data.catalog.GameCatalog
+import com.beenexus.features.shared.rememberNow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -52,6 +59,17 @@ import kotlinx.coroutines.launch
 
 class CollectViewModel(private val c: AppContainer) : ViewModel() {
     val goals: StateFlow<List<CollectGoal>> = c.goals.goals.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val snapshot: StateFlow<NexusSnapshot> = c.state.snapshot
+
+    /** «Забрал»: старт таймера и напоминание к готовности. @return false, если уведомления запрещены. */
+    fun markUsed(st: CooldownStatus): Boolean {
+        viewModelScope.launch { c.cooldowns.markUsed(st.dispenser.id) }
+        return c.reminders.schedule("cd_${st.dispenser.id}", System.currentTimeMillis() + st.minutes * 60_000L,
+            "${st.dispenser.name} готов", "Перезарядка закончилась — можно забирать.")
+    }
+
+    fun reset(id: String) = viewModelScope.launch { c.cooldowns.reset(id); c.reminders.cancel("cd_$id") }
+    fun setOverride(id: String, minutes: Int?) = viewModelScope.launch { c.cooldowns.setOverride(id, minutes) }
     fun save(g: CollectGoal) = viewModelScope.launch { c.goals.save(g) }
     fun delete(id: Long) = viewModelScope.launch { c.goals.delete(id) }
 }
@@ -60,6 +78,11 @@ class CollectViewModel(private val c: AppContainer) : ViewModel() {
 fun CollectScreen(onBack: () -> Unit) {
     val vm = nexusViewModel { CollectViewModel(it) }
     val goals by vm.goals.collectAsStateWithLifecycle()
+    val snap by vm.snapshot.collectAsStateWithLifecycle()
+    var tab by rememberSaveable { mutableStateOf(0) }
+    var overriding by rememberSaveable { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val now = rememberNow()
     var editing by rememberSaveable { mutableStateOf<Long?>(null) }   // -1 = новая цель
     var adding by rememberSaveable { mutableStateOf<Long?>(null) }    // id цели для добавления количества
 
@@ -68,7 +91,45 @@ fun CollectScreen(onBack: () -> Unit) {
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item { ScreenHeader("AUTO COLLECT", "Цели по ресурсам, жетонам и способностям", onBack = onBack) }
+        item { ScreenHeader("AUTO COLLECT", "Кулдауны диспенсеров, цели, жетоны и способности", onBack = onBack) }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NexusChip("Кулдауны (${snap.readyCooldowns.size} готово)", tab == 0, { tab = 0 }, accent = NexusColors.Gold)
+                NexusChip("Цели", tab == 1, { tab = 1 })
+            }
+        }
+        if (tab == 0) {
+            item {
+                Text("Нажми «Забрал» сразу после сбора в игре — пойдёт таймер и придёт напоминание. Время перезарядки справочное, его можно изменить.",
+                    style = MaterialTheme.typography.bodySmall, color = NexusColors.TextMuted)
+            }
+            items(snap.cooldowns, key = { "cd_${it.dispenser.id}" }) { st ->
+                val remaining = st.readyAt?.let { (it - now).coerceAtLeast(0) } ?: 0L
+                val ready = st.tracked && remaining == 0L
+                GlassCard(Modifier.animateItem(), accent = if (ready) NexusColors.Success else null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(st.dispenser.name, style = MaterialTheme.typography.titleSmall, color = NexusColors.TextPrimary)
+                            Text(st.dispenser.reward, style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
+                        }
+                        when {
+                            !st.tracked -> Pill("НЕ ОТМЕЧЕН", NexusColors.TextMuted)
+                            ready -> Pill("ГОТОВО", NexusColors.Success)
+                            else -> Text(Format.duration(remaining), style = MaterialTheme.typography.titleMedium, color = NexusColors.Gold)
+                        }
+                    }
+                    if (st.tracked && !ready) NexusProgress(1f - remaining.toFloat() / (st.minutes * 60_000f), color = NexusColors.Gold, height = 4.dp)
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NexusChip("✓ Забрал", false, {
+                            if (!vm.markUsed(st)) Toast.makeText(context, "Таймер идёт, но уведомление не придёт: разрешите уведомления", Toast.LENGTH_SHORT).show()
+                        }, accent = NexusColors.Success)
+                        NexusChip("⏱ ${Format.minutesHuman(st.minutes * 60_000L)}", false, { overriding = st.dispenser.id })
+                        if (st.tracked) NexusChip("Сброс", false, { vm.reset(st.dispenser.id) })
+                    }
+                }
+            }
+        } else {
         item { NexusButton("Новая цель", { editing = -1L }, Modifier.fillMaxWidth(), icon = Icons.Rounded.Add) }
         if (goals.isEmpty()) item {
             EmptyState(Icons.Rounded.Inventory, "Целей нет", "Например: «Blue Extract — 10 шт.» или «Жетоны Haste — 50». Обновляйте прогресс после игры.")
@@ -97,7 +158,23 @@ fun CollectScreen(onBack: () -> Unit) {
                 }
             }
         }
+        }
         item { Spacer(Modifier.height(8.dp)) }
+    }
+
+    overriding?.let { id ->
+        val d = GameCatalog.dispenser(id)
+        val st = snap.cooldowns.firstOrNull { it.dispenser.id == id }
+        if (d != null && st != null) {
+            var minutes by rememberSaveable { mutableStateOf(st.minutes.toString()) }
+            NexusDialog("Перезарядка: ${d.name}", { overriding = null }, "Сохранить", onConfirm = {
+                vm.setOverride(id, minutes.toIntOrNull()?.takeIf { it > 0 && it != d.cooldownMinutes })
+                overriding = null
+            }) {
+                Text("Справочно: ${Format.minutesHuman(d.cooldownMinutes * 60_000L)}", style = MaterialTheme.typography.bodySmall)
+                NexusTextField(minutes, { minutes = it }, "Минут", numeric = true)
+            }
+        }
     }
 
     editing?.let { id ->

@@ -180,7 +180,7 @@ fun LazyListScope.adaptiveItems(
 
     item { SectionHeader("Рейтинг полей", "${open.size} доступно · цель «${goal.title}» · ${plan.weights.describe()}") }
     items(open, key = { "adaptive_${it.field.id}" }) { f ->
-        RankedFieldCard(f, expandedId == f.field.id) { onToggle(f.field.id) }
+        RankedFieldCard(f, expandedId == f.field.id, Modifier.animateItem()) { onToggle(f.field.id) }
     }
 
     val locked = plan.ranking.filter { it.locked }
@@ -236,9 +236,9 @@ private fun BestFieldCard(best: FieldForecast, explanation: List<String>) {
 }
 
 @Composable
-private fun RankedFieldCard(f: FieldForecast, expanded: Boolean, onClick: () -> Unit) {
+private fun RankedFieldCard(f: FieldForecast, expanded: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val color = NexusColors.pollen(f.field.dominantColor)
-    GlassCard(onClick = onClick, accent = if (f.rank == 1) color else null) {
+    GlassCard(modifier, onClick = onClick, accent = if (f.rank == 1) color else null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("#${f.rank}", style = MaterialTheme.typography.titleMedium, color = if (f.rank == 1) NexusColors.Gold else NexusColors.TextSecondary)
             Spacer(Modifier.width(8.dp))
