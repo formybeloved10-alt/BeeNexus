@@ -73,6 +73,9 @@ class MacroAccessibilityService : AccessibilityService() {
     private var promptPoint: Pair<Float, Float>? = null
     private var promptAt = 0L
     private var hivePoint: Pair<Float, Float>? = null
+    private var lastCaptureAt = 0L
+    /** Что OCR прочитал в последний раз — для журнала, если надпись не нашлась. */
+    private var lastOcrText = ""
     private val cancelTimes = ArrayDeque<Long>()
     /** Держать палец на джойстике между шагами (продолжение штриха). Отключается сам, если прошивка мешает. */
     private var continuous = true
@@ -171,7 +174,10 @@ class MacroAccessibilityService : AccessibilityService() {
             MacroRuntime.log("Стою у улья — иду на поле. Камера должна смотреть на улей.")
             travel(cfg, field!!, toField = true)
         } else {
-            if (cfg.mode == MacroMode.FULL) MacroRuntime.log("Make Honey не видно — считаю, что стою на поле")
+            if (cfg.mode == MacroMode.FULL) {
+                MacroRuntime.log("Make Honey не видно — считаю, что стою на поле")
+                if (lastOcrText.isNotBlank()) MacroRuntime.log("На экране прочитал: $lastOcrText")
+            }
             placeSprinklers(cfg)
         }
 
@@ -694,17 +700,39 @@ class MacroAccessibilityService : AccessibilityService() {
                 .addOnFailureListener { if (cont.isActive) cont.resume(null) }
         }
         part.recycle()
+        lastOcrText = result?.text?.replace('\n', ' ')?.take(120).orEmpty()
         val line = result?.textBlocks?.flatMap { it.lines }?.firstOrNull { l ->
             val t = l.text.lowercase().trim()
-            // «=слово» — только точное совпадение строки (короткое «Honey» иначе находится где попало)
-            words.any { w -> if (w.startsWith("=")) t == w.drop(1) else t.contains(w) }
+            val letters = t.filter { it.isLetter() }
+            // «=слово» — только точное совпадение строки (короткое «Honey» иначе находится где попало).
+            // Сравниваем и без пробелов: OCR может прочитать «Tap Make Honey» как «TapMakeHoney».
+            words.any { w ->
+                if (w.startsWith("=")) letters == w.drop(1).filter { it.isLetter() }
+                else t.contains(w) || letters.contains(w.filter { it.isLetter() })
+            }
         } ?: return null
         val box = line.boundingBox ?: return null
         return box.exactCenterX() * scaleX to (box.exactCenterY() + top) * scaleY
     }
 
+    /**
+     * Снимок экрана. Android разрешает не чаще ~3 снимков в секунду: если сделать второй сразу после первого,
+     * он не получится (из-за этого макрос не видел Make Honey и думал, что стоит на поле). Поэтому выдерживаем
+     * паузу между снимками и повторяем при неудаче.
+     */
     private suspend fun capture(): Bitmap? {
         if (Build.VERSION.SDK_INT < 30) return null
+        repeat(3) {
+            val wait = lastCaptureAt + CAPTURE_GAP_MS - System.currentTimeMillis()
+            if (wait > 0) delay(wait)
+            lastCaptureAt = System.currentTimeMillis()
+            captureOnce()?.let { return it }
+            delay(CAPTURE_GAP_MS)
+        }
+        return null
+    }
+
+    private suspend fun captureOnce(): Bitmap? {
         return suspendCancellableCoroutine { cont ->
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
@@ -743,6 +771,7 @@ class MacroAccessibilityService : AccessibilityService() {
         const val ROBLOX_PACKAGE = "com.roblox.client"
         private const val SEGMENT_MS = 2_000L
         private const val LEAD_MS = 45L
+        private const val CAPTURE_GAP_MS = 400L
         private const val CANCEL_WINDOW_MS = 6_000L
         private const val CANCEL_LIMIT = 5
         private const val JUMP_GAP_MS = 260L
@@ -759,7 +788,7 @@ class MacroAccessibilityService : AccessibilityService() {
         private const val SPRINKLER_SPACING_MS = 450L
         private const val SEARCH_STEP_MS = 350L
         private const val SEARCH_STEPS = 12
-        private val HIVE_WORDS = listOf("make honey", "=honey", "сделать мёд", "сделать мед")
-        private val CANNON_WORDS = listOf("cannon", "fire", "launch", "пушк", "выстрел")
+        private val HIVE_WORDS = listOf("make honey", "makehoney", "akehone", "=honey", "сделать мёд", "сделать мед")
+        private val CANNON_WORDS = listOf("cannon", "annon", "fire", "launch", "пушк", "выстрел")
     }
 }
