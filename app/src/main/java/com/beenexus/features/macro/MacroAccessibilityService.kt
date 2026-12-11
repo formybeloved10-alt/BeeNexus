@@ -73,6 +73,10 @@ class MacroAccessibilityService : AccessibilityService() {
     private var promptPoint: Pair<Float, Float>? = null
     private var promptAt = 0L
     private var hivePoint: Pair<Float, Float>? = null
+    private val cancelTimes = ArrayDeque<Long>()
+    /** Держать палец на джойстике между шагами (продолжение штриха). Отключается сам, если прошивка мешает. */
+    private var continuous = true
+    private var continueFails = 0
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -121,7 +125,7 @@ class MacroAccessibilityService : AccessibilityService() {
             } catch (e: CancellationException) {
                 // штатная остановка
             } catch (e: Exception) {
-                MacroRuntime.log("Ошибка: ${e.message ?: e.javaClass.simpleName}")
+                MacroRuntime.log("Ошибка (${MacroRuntime.state.value.phase.title}): ${e.message ?: e.javaClass.simpleName}")
             } finally {
                 withContext(NonCancellable) { releaseJoystick(); finishSession() }
                 MacroRuntime.update { it.copy(running = false, phase = MacroPhase.IDLE) }
@@ -348,16 +352,29 @@ class MacroAccessibilityService : AccessibilityService() {
         val ok = dispatchGesture(g, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                // Жест макроса прерывается, когда человек касается экрана: значит, нужно остановиться.
-                if (job?.isActive == true) {
-                    MacroRuntime.log("Стоп: касание экрана (жест прерван)")
-                    job?.cancel()
-                }
+                // Считаем только текущий жест (поздние отмены старых жестов не в счёт).
+                if (!cont.isActive) return
                 joyStroke = null
-                if (cont.isActive) cont.resume(false)
+                onGestureCancelled()
+                cont.resume(false)
             }
         }, null)
         if (!ok && cont.isActive) cont.resume(false)
+    }
+
+    /**
+     * Одиночная отмена жеста бывает и без касания (прошивка, всплывающее окно) — макрос просто продолжает.
+     * Если жесты отменяются раз за разом, значит, человек держит палец на экране: останавливаемся.
+     */
+    private fun onGestureCancelled() {
+        val now = System.currentTimeMillis()
+        cancelTimes.addLast(now)
+        while (cancelTimes.isNotEmpty() && now - cancelTimes.first() > CANCEL_WINDOW_MS) cancelTimes.removeFirst()
+        if (cancelTimes.size >= CANCEL_LIMIT && job?.isActive == true) {
+            MacroRuntime.log("Стоп: жесты постоянно прерываются — похоже, ты трогаешь экран")
+            cancelTimes.clear()
+            job?.cancel()
+        }
     }
 
     private suspend fun tap(cfg: MacroConfig, point: CalPoint) {
@@ -408,29 +425,67 @@ class MacroAccessibilityService : AccessibilityService() {
             return
         }
         val (tx, ty) = joyTarget(joystick, dir)
+        val tapPoint = cfg.points[CalPoint.TAP_AREA]?.let { px(it) }
+        if (!continuous) { holdSimple(cfg, joystick, tx, ty, end, quick, if (taps) tapPoint else null); return }
         // Быстро ставим палец в нужное направление (вместе с прыжками / кнопкой действия).
         val needMove = joyStroke == null || abs(joyEndX - tx) > 3f || abs(joyEndY - ty) > 3f
         if (needMove || quick.isNotEmpty()) {
-            if (!joyTo(joystick, tx, ty, LEAD_MS, quick)) return
+            if (!joyTo(joystick, tx, ty, LEAD_MS, quick)) delay(40)
         }
-        val tapPoint = cfg.points[CalPoint.TAP_AREA]?.let { px(it) }
+        while (coroutineContext.isActive) {
+            if (!continuous) { holdSimple(cfg, joystick, tx, ty, end, emptyList(), if (taps) tapPoint else null); return }
+            val left = end - System.currentTimeMillis()
+            if (left <= 15) break
+            waitForRoblox()
+            val seg = min(left, SEGMENT_MS)
+            val extra = tapStrokes(cfg, if (taps) tapPoint else null, seg, 1)
+            // Удержание: сдвиг на 1 px туда-обратно, чтобы штрих не был нулевой длины.
+            wiggle = -wiggle
+            val ok = if (joyStroke == null) joyTo(joystick, tx, ty, LEAD_MS, emptyList()) && joyTo(joystick, tx + wiggle, ty, (seg - LEAD_MS).coerceAtLeast(1), extra)
+            else joyTo(joystick, tx + wiggle, ty, seg, extra)
+            if (!ok) delay(40) // жест отменили — ставим палец заново на следующем витке
+        }
+    }
+
+    private fun tapStrokes(cfg: MacroConfig, tapPoint: Pair<Float, Float>?, seg: Long, reserved: Int): List<GestureDescription.StrokeDescription> {
+        if (tapPoint == null) return emptyList()
+        val out = mutableListOf<GestureDescription.StrokeDescription>()
+        val maxStrokes = GestureDescription.getMaxStrokeCount() - reserved
+        var t = 0L
+        while (t + TAP_MS <= seg && out.size < maxStrokes) {
+            out += GestureDescription.StrokeDescription(Path().apply { moveTo(tapPoint.first, tapPoint.second) }, t, TAP_MS)
+            t += cfg.tapIntervalMs
+        }
+        return out
+    }
+
+    /**
+     * Запасной способ, если прошивка не даёт держать палец между жестами: каждый кусок — отдельный жест.
+     * Палец быстро уходит к краю джойстика и «дрожит» на 2 px — так почти всё время он стоит в нужном направлении.
+     */
+    private suspend fun holdSimple(
+        cfg: MacroConfig, joystick: Pair<Float, Float>, tx: Float, ty: Float, end: Long,
+        quick: List<GestureDescription.StrokeDescription>, tapPoint: Pair<Float, Float>?
+    ) {
+        var first = true
         while (coroutineContext.isActive) {
             val left = end - System.currentTimeMillis()
             if (left <= 15) break
             waitForRoblox()
             val seg = min(left, SEGMENT_MS)
-            val extra = mutableListOf<GestureDescription.StrokeDescription>()
-            if (taps && tapPoint != null) {
-                val maxStrokes = GestureDescription.getMaxStrokeCount() - 1
-                var t = 0L
-                while (t + TAP_MS <= seg && extra.size < maxStrokes) {
-                    extra += GestureDescription.StrokeDescription(Path().apply { moveTo(tapPoint.first, tapPoint.second) }, t, TAP_MS)
-                    t += cfg.tapIntervalMs
-                }
+            val path = Path().apply {
+                moveTo(joystick.first, joystick.second)
+                lineTo(tx, ty)
+                val dist = kotlin.math.hypot(tx - joystick.first, ty - joystick.second)
+                val zig = (dist * 20 / 4).toInt().coerceIn(40, 4000)
+                for (i in 0 until zig) lineTo(tx + if (i % 2 == 0) 2f else -2f, ty)
             }
-            // Удержание: сдвиг на 1 px туда-обратно, чтобы штрих не был нулевой длины.
-            wiggle = -wiggle
-            if (!joyTo(joystick, tx + wiggle, ty, seg, extra)) return
+            val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, seg))
+            val extra = (if (first) quick else emptyList()) + tapStrokes(cfg, tapPoint, seg, 1 + (if (first) quick.size else 0))
+            extra.forEach { g.addStroke(it) }
+            first = false
+            val ok = runCatching { g.build() }.getOrNull()?.let { dispatch(it) } ?: false
+            if (!ok) delay(40)
         }
     }
 
@@ -475,6 +530,10 @@ class MacroAccessibilityService : AccessibilityService() {
             joyStroke = stroke; joyEndX = x; joyEndY = y
         } else {
             joyStroke = null
+            if (prev != null && continuous && ++continueFails >= 2) {
+                continuous = false
+                MacroRuntime.log("Телефон не даёт держать палец между жестами — перехожу на простой режим")
+            }
         }
         return ok
     }
@@ -640,6 +699,8 @@ class MacroAccessibilityService : AccessibilityService() {
         const val ROBLOX_PACKAGE = "com.roblox.client"
         private const val SEGMENT_MS = 2_000L
         private const val LEAD_MS = 45L
+        private const val CANCEL_WINDOW_MS = 6_000L
+        private const val CANCEL_LIMIT = 5
         private const val JUMP_GAP_MS = 190L
         private const val PROMPT_FRESH_MS = 8_000L
         private const val HIVE_STEP_TILES = 1.5

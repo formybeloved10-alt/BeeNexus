@@ -305,9 +305,13 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
             val points = appContainer.settings.macroConfig.first().points.values
             val (sw, sh) = screenSize()
             // Место подальше от точек, куда жмёт макрос: сверху слева/справа от центра или у боковых краёв.
-            val candidates = listOf(0.30f to 0.04f, 0.70f to 0.04f, 0.04f to 0.42f, 0.96f to 0.42f)
+            // Кнопка не должна стоять там, куда жмёт макрос: иначе его же жест её нажмёт и остановит.
+            val candidates = listOf(0.30f to 0.04f, 0.70f to 0.04f, 0.04f to 0.30f, 0.96f to 0.30f, 0.04f to 0.05f, 0.96f to 0.05f)
             val best = candidates.maxBy { (cx, cy) ->
-                points.minOfOrNull { p -> (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) } ?: 1f
+                points.minOfOrNull { p ->
+                    val dx = (p.x - cx) * sw; val dy = (p.y - cy) * sh
+                    kotlin.math.sqrt(dx * dx + dy * dy)
+                } ?: 1f
             }
             val density = resources.displayMetrics.density
             val bw = (112 * density).toInt()
