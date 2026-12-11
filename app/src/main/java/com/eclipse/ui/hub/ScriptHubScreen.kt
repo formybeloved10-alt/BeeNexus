@@ -323,7 +323,7 @@ private fun ScriptCard(
 fun EclipseMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismiss,
-        modifier = Modifier.background(EclipseColors.Elevated).border(1.dp, metalBorder(red = 0.3f)),
+        modifier = Modifier.background(EclipseColors.Elevated).border(1.dp, metalBorder(red = 0.3f), androidx.compose.ui.graphics.RectangleShape),
         content = content
     )
 }
