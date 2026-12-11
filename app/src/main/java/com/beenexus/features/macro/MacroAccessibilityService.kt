@@ -323,14 +323,20 @@ class MacroAccessibilityService : AccessibilityService() {
         return pkg == ROBLOX_PACKAGE
     }
 
+    /** Полный размер экрана (как в калибровке): с вырезом камеры и системными полосами. */
     private fun screen(): Pair<Float, Float> {
         val wm = getSystemService(WindowManager::class.java)
         if (Build.VERSION.SDK_INT >= 30 && wm != null) {
-            val b = wm.currentWindowMetrics.bounds
-            return b.width().toFloat() to b.height().toFloat()
+            val b = wm.maximumWindowMetrics.bounds
+            // maximumWindowMetrics не зависит от поворота у некоторых прошивок — подстраиваемся под ориентацию.
+            val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val w = b.width().toFloat(); val h = b.height().toFloat()
+            return if (landscape == (w >= h)) w to h else h to w
         }
-        val m = resources.displayMetrics
-        return m.widthPixels.toFloat() to m.heightPixels.toFloat()
+        val m = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm?.defaultDisplay?.getRealMetrics(m)
+        return if (m.widthPixels > 0) m.widthPixels.toFloat() to m.heightPixels.toFloat()
+        else resources.displayMetrics.let { it.widthPixels.toFloat() to it.heightPixels.toFloat() }
     }
 
     private fun px(p: NPoint): Pair<Float, Float> {
@@ -341,7 +347,15 @@ class MacroAccessibilityService : AccessibilityService() {
     private suspend fun dispatch(g: GestureDescription): Boolean = suspendCancellableCoroutine { cont ->
         val ok = dispatchGesture(g, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
-            override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                // Жест макроса прерывается, когда человек касается экрана: значит, нужно остановиться.
+                if (job?.isActive == true) {
+                    MacroRuntime.log("Стоп: касание экрана (жест прерван)")
+                    job?.cancel()
+                }
+                joyStroke = null
+                if (cont.isActive) cont.resume(false)
+            }
         }, null)
         if (!ok && cont.isActive) cont.resume(false)
     }
@@ -440,7 +454,7 @@ class MacroAccessibilityService : AccessibilityService() {
 
     private fun joyTarget(center: Pair<Float, Float>, dir: Dir): Pair<Float, Float> {
         val (w, h) = screen()
-        val radius = 120f * resources.displayMetrics.density
+        val radius = 80f * resources.displayMetrics.density
         return (center.first + dir.dx * radius).coerceIn(2f, w - 2f) to (center.second + dir.dy * radius).coerceIn(2f, h - 2f)
     }
 

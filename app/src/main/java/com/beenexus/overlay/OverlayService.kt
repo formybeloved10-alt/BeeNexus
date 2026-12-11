@@ -35,7 +35,10 @@ import com.beenexus.features.macro.domain.CalPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import com.beenexus.features.macro.MacroRuntime
 import kotlinx.coroutines.launch
 
 /**
@@ -172,6 +175,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
             try {
                 wm.addView(view, lp)
                 overlayView = view
+                watchMacro()
             } catch (e: Exception) {
                 // BadTokenException / SecurityException: разрешение пропало между проверкой и показом.
                 stopSelf()
@@ -213,6 +217,8 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
                         CalibrationLayer(
                             initial = cfg.points,
                             order = listOf(CalPoint.JOYSTICK, CalPoint.TAP_AREA, CalPoint.JUMP, CalPoint.MAKE_HONEY, CalPoint.SPRINKLER),
+                            toNorm = { o, _ -> toScreenNorm(o) },
+                            fromNorm = { n, _ -> fromScreenNorm(n) },
                             onDone = { pts ->
                                 lifecycleScope.launch {
                                     val fresh = container.settings.macroConfig.first()
@@ -237,11 +243,105 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     private fun screenSize(): Pair<Int, Int> {
         val wm = windowManager
         if (Build.VERSION.SDK_INT >= 30 && wm != null) {
-            val b = wm.currentWindowMetrics.bounds
-            return b.width() to b.height()
+            val b = wm.maximumWindowMetrics.bounds
+            val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val w = b.width(); val h = b.height()
+            return if (landscape == (w >= h)) w to h else h to w
         }
-        val m = resources.displayMetrics
-        return m.widthPixels to m.heightPixels
+        val m = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION") wm?.defaultDisplay?.getRealMetrics(m)
+        return if (m.widthPixels > 0) m.widthPixels to m.heightPixels else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+    }
+
+    /** Касание в окне калибровки → доли всего экрана (с учётом выреза камеры и системных полос). */
+    private fun toScreenNorm(o: androidx.compose.ui.geometry.Offset): com.beenexus.features.macro.domain.NPoint {
+        val loc = IntArray(2)
+        calibrationView?.getLocationOnScreen(loc)
+        val (sw, sh) = screenSize()
+        return com.beenexus.features.macro.domain.NPoint(
+            ((o.x + loc[0]) / sw).coerceIn(0f, 1f), ((o.y + loc[1]) / sh).coerceIn(0f, 1f)
+        )
+    }
+
+    private fun fromScreenNorm(n: com.beenexus.features.macro.domain.NPoint): androidx.compose.ui.geometry.Offset {
+        val loc = IntArray(2)
+        calibrationView?.getLocationOnScreen(loc)
+        val (sw, sh) = screenSize()
+        return androidx.compose.ui.geometry.Offset(n.x * sw - loc[0], n.y * sh - loc[1])
+    }
+
+    // ------------------------------------------------------------------ макрос работает: только кнопка СТОП
+
+    private var stopView: ComposeView? = null
+
+    /** Пока макрос работает, панель убирается (чтобы жесты макроса в неё не попадали), остаётся кнопка СТОП. */
+    private fun watchMacro() {
+        lifecycleScope.launch {
+            MacroRuntime.state.map { it.running }.distinctUntilChanged().collect { running ->
+                if (running) {
+                    setPanelTouchable(false)
+                    showStopButton()
+                } else {
+                    removeStopButton()
+                    setPanelTouchable(true)
+                }
+            }
+        }
+    }
+
+    private fun setPanelTouchable(on: Boolean) {
+        val view = overlayView ?: return
+        val lp = params ?: return
+        view.visibility = if (on) android.view.View.VISIBLE else android.view.View.GONE
+        lp.flags = if (on) lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        else lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { windowManager?.updateViewLayout(view, lp) }
+    }
+
+    private fun showStopButton() {
+        if (stopView != null) return
+        val wm = windowManager ?: return
+        lifecycleScope.launch {
+            val points = appContainer.settings.macroConfig.first().points.values
+            val (sw, sh) = screenSize()
+            // Место подальше от точек, куда жмёт макрос: сверху слева/справа от центра или у боковых краёв.
+            val candidates = listOf(0.30f to 0.04f, 0.70f to 0.04f, 0.04f to 0.42f, 0.96f to 0.42f)
+            val best = candidates.maxBy { (cx, cy) ->
+                points.minOfOrNull { p -> (p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) } ?: 1f
+            }
+            val density = resources.displayMetrics.density
+            val bw = (112 * density).toInt()
+            val bh = (44 * density).toInt()
+            val lp = WindowManager.LayoutParams(
+                bw, bh,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (best.first * sw - bw / 2f).toInt().coerceIn(0, (sw - bw).coerceAtLeast(0))
+                y = (best.second * sh - bh / 2f).toInt().coerceIn(0, (sh - bh).coerceAtLeast(0))
+                if (Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            val view = ComposeView(this@OverlayService).apply {
+                setViewTreeLifecycleOwner(this@OverlayService)
+                setViewTreeSavedStateRegistryOwner(this@OverlayService)
+                setViewTreeViewModelStoreOwner(this@OverlayService)
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                setContent { NexusTheme { StopButton { MacroRuntime.stop("кнопка СТОП") } } }
+            }
+            try {
+                wm.addView(view, lp)
+                stopView = view
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun removeStopButton() {
+        stopView?.let { v -> runCatching { windowManager?.removeView(v) } }
+        stopView = null
     }
 
     private fun moveBy(dx: Float, dy: Float) {
@@ -322,6 +422,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     }
 
     override fun onDestroy() {
+        removeStopButton()
         calibrationView?.let { v -> runCatching { windowManager?.removeView(v) } }
         calibrationView = null
         snapAnimator?.cancel()

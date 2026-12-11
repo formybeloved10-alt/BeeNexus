@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.beenexus.design.NexusColors
 import com.beenexus.features.macro.domain.CalPoint
@@ -39,7 +40,10 @@ fun CalibrationLayer(
     initial: Map<CalPoint, NPoint>,
     order: List<CalPoint>,
     onDone: (Map<CalPoint, NPoint>) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    /** Перевод касания в доли всего экрана (окно калибровки может быть меньше экрана). */
+    toNorm: (Offset, IntSize) -> NPoint = { o, sz -> NPoint((o.x / sz.width).coerceIn(0f, 1f), (o.y / sz.height).coerceIn(0f, 1f)) },
+    fromNorm: (NPoint, IntSize) -> Offset = { n, sz -> Offset(n.x * sz.width, n.y * sz.height) }
 ) {
     var points by remember { mutableStateOf(initial) }
     var index by remember { mutableStateOf(0) }
@@ -50,21 +54,22 @@ fun CalibrationLayer(
             .pointerInput(index) {
                 detectTapGestures { o ->
                     val cp = order.getOrNull(index) ?: return@detectTapGestures
-                    points = points + (cp to NPoint((o.x / size.width).coerceIn(0f, 1f), (o.y / size.height).coerceIn(0f, 1f)))
+                    points = points + (cp to toNorm(o, size))
                     if (index + 1 >= order.size) onDone(points) else index += 1
                 }
             }
     ) {
         Canvas(Modifier.fillMaxSize()) {
             points.forEach { (p, n) ->
-                val c = Offset(n.x * size.width, n.y * size.height)
+                val c = fromNorm(n, IntSize(size.width.toInt(), size.height.toInt()))
                 drawCircle(if (p == current) NexusColors.Gold else NexusColors.Success, 22f, c, style = Stroke(5f))
                 drawCircle(NexusColors.Success, 5f, c)
             }
         }
         if (current != null) {
             Column(
-                Modifier.align(Alignment.TopCenter).padding(top = 12.dp).widthIn(max = 420.dp)
+                // Карточка по центру: сверху посередине — кнопка Make Honey / пушки, снизу — джойстик и хотбар.
+                Modifier.align(Alignment.Center).widthIn(max = 360.dp)
                     .clip(RoundedCornerShape(16.dp)).background(NexusColors.Graphite2.copy(alpha = 0.95f))
                     .pointerInput(Unit) { detectTapGestures { } }   // тап по карточке — не калибровка
                     .padding(12.dp),
