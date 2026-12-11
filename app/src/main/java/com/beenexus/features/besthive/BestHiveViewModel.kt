@@ -11,6 +11,7 @@ import com.beenexus.features.besthive.domain.BestHiveInput
 import com.beenexus.features.besthive.domain.BestHiveOutcome
 import com.beenexus.features.besthive.domain.BestHiveResult
 import com.beenexus.features.besthive.domain.HivePreset
+import com.beenexus.features.besthive.domain.ParsedBee
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,6 +33,8 @@ data class PlanUiState(
     val result: BestHiveResult? get() = (outcome as? BestHiveOutcome.Success)?.result
     val acceptedCost: Int get() = result?.replace?.filter { it.slot in accepted }?.sumOf { it.cost } ?: 0
 }
+
+private const val BEST_MAX_SLOTS = 50
 
 class BestHiveViewModel(private val c: AppContainer) : ViewModel() {
     val snapshot: StateFlow<NexusSnapshot> = c.state.snapshot
@@ -59,6 +62,49 @@ class BestHiveViewModel(private val c: AppContainer) : ViewModel() {
         } else {
             c.profiles.addBee(HiveBee(slot = slot, typeId = typeId, level = level.coerceIn(1, 25), gifted = gifted))
         }
+    }
+
+    /**
+     * Быстрый ввод счётчиками: желаемое количество каждого типа.
+     * Существующие пчёлы сохраняются вместе с уровнем, gifted и закреплением; лишние убираются
+     * (сначала с меньшим уровнем), новые добавляются с уровнем [level].
+     */
+    fun applyCounts(counts: Map<String, Int>, level: Int) = viewModelScope.launch {
+        val current = c.profiles.hive.first()
+        val kept = mutableListOf<HiveBee>()
+        val toAdd = mutableListOf<String>()
+        counts.filterValues { it > 0 }.forEach { (typeId, n) ->
+            val have = current.filter { it.typeId == typeId }.sortedWith(compareByDescending<HiveBee> { it.locked }.thenByDescending { it.level })
+            kept += have.take(n)
+            repeat((n - have.size).coerceAtLeast(0)) { toAdd += typeId }
+        }
+        val total = (kept.size + toAdd.size).coerceAtMost(BEST_MAX_SLOTS)
+        val profile = c.profiles.current()
+        val slots = maxOf(profile.slots, total)
+        if (slots != profile.slots) c.profiles.save(profile.copy(slots = slots))
+        val used = kept.map { it.slot }.toMutableSet()
+        val free = (1..slots).filter { it !in used }.iterator()
+        val added = toAdd.mapNotNull { id -> if (free.hasNext()) HiveBee(slot = free.next(), typeId = id, level = level.coerceIn(1, 25)) else null }
+        c.profiles.replaceHive(kept + added)
+        _message.value = "Улей сохранён: ${kept.size + added.size} пчёл" +
+            if (kept.size + toAdd.size > added.size + kept.size) " (максимум $BEST_MAX_SLOTS слотов)" else ""
+    }
+
+    /** Быстрый ввод строкой: добавить к улью или заменить его целиком. */
+    fun applyParsed(entries: List<ParsedBee>, replace: Boolean) = viewModelScope.launch {
+        val existing = if (replace) emptyList() else c.profiles.hive.first()
+        val expanded = entries.flatMap { e -> List(e.count) { e } }
+        val profile = c.profiles.current()
+        val slots = maxOf(profile.slots, (existing.size + expanded.size).coerceAtMost(BEST_MAX_SLOTS))
+        if (slots != profile.slots) c.profiles.save(profile.copy(slots = slots))
+        val used = existing.map { it.slot }.toMutableSet()
+        val free = (1..slots).filter { it !in used }.iterator()
+        val added = expanded.mapNotNull { e ->
+            if (free.hasNext()) HiveBee(slot = free.next(), typeId = e.typeId, level = e.level, gifted = e.gifted) else null
+        }
+        c.profiles.replaceHive(existing + added)
+        val dropped = expanded.size - added.size
+        _message.value = "Улей сохранён: ${existing.size + added.size} пчёл" + if (dropped > 0) " (не поместилось: $dropped)" else ""
     }
 
     fun updateBee(bee: HiveBee) = viewModelScope.launch { c.profiles.updateBee(bee.copy(level = bee.level.coerceIn(1, 25))) }

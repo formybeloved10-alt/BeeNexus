@@ -99,6 +99,7 @@ fun BestHiveScreen() {
     val context = LocalContext.current
 
     var picking by rememberSaveable { mutableStateOf(false) }
+    var quick by rememberSaveable { mutableStateOf(false) }
     var editingInputs by rememberSaveable { mutableStateOf(false) }
     var comparing by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
@@ -128,11 +129,14 @@ fun BestHiveScreen() {
         item {
             Column {
                 SectionHeader("Улей", "${s.hive.size}/${p.slots}", action = {
-                    NexusChip("+ Пчела", false, { picking = true }, accent = NexusColors.Gold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NexusChip("⚡ Быстро", false, { quick = true }, accent = NexusColors.Gold)
+                        NexusChip("+ Пчела", false, { picking = true }, accent = NexusColors.Gold)
+                    }
                 })
                 if (s.hive.isEmpty()) {
-                    EmptyState(Icons.Rounded.AutoAwesome, "Улей пуст", "Добавьте своих пчёл — анализ работает только по вашим данным.") {
-                        NexusButton("Добавить пчелу", { picking = true }, icon = Icons.Rounded.Add)
+                    EmptyState(Icons.Rounded.AutoAwesome, "Улей пуст", "Быстрый ввод: счётчиками −/+ или одной строкой вроде «cool x5 10, bubble 12». Займёт около минуты.") {
+                        NexusButton("⚡ Быстрый ввод улья", { quick = true }, icon = Icons.Rounded.Add)
                     }
                 }
             }
@@ -180,6 +184,13 @@ fun BestHiveScreen() {
         item { Spacer(Modifier.height(8.dp)) }
     }
 
+    if (quick) QuickHiveDialog(
+        current = s.hive,
+        slots = p.slots,
+        onDismiss = { quick = false },
+        onApplyCounts = { counts, level -> vm.applyCounts(counts, level); quick = false },
+        onApplyText = { entries, replace -> vm.applyParsed(entries, replace); quick = false }
+    )
     if (picking) BeePickerDialog(onDismiss = { picking = false }) { id, lvl, gifted -> vm.addBee(id, lvl, gifted); picking = false }
     if (editingInputs) ProfileEditorDialog(p, onDismiss = { editingInputs = false }) { vm.saveProfile(it); editingInputs = false }
     if (comparing) CompareDialog(plan.result, saved) { comparing = false }
