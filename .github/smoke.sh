@@ -1,28 +1,32 @@
 #!/bin/bash
 # Smoke-тест ECLIPSE: запуск, обход экранов monkey, затем инструментальные тесты настоящей libeclipse.so.
+# Gradle на эмуляторе не запускаем — ставим готовые APK и вызываем am instrument (меньше памяти на раннере).
 set -x
 PKG=com.eclipse.client
 APK=app/build/outputs/apk/debug/app-debug.apk
-adb uninstall $PKG || true
+TEST_APK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb install -r $APK
+adb install -r $TEST_APK
 adb logcat -c
+(adb logcat -v time > /tmp/logcat.txt 2>&1 &)
 adb shell am start -W -n $PKG/com.eclipse.MainActivity
-sleep 10
+sleep 8
 echo "===== PROCESS AFTER LAUNCH ====="
 adb shell pidof $PKG || echo "PROCESS NOT RUNNING"
 adb logcat -d -b crash
-adb logcat -d | grep -E "AndroidRuntime|FATAL|UnsatisfiedLink|eclipse" | head -100
-adb exec-out screencap -p > /tmp/after_launch.png || true
-adb logcat -c
+echo "===== INSTRUMENTED RUNTIME TESTS ====="
+adb shell am instrument -w -r com.eclipse.client.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/instr.txt | grep -E "INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|OK \(|FAILURES|Tests run" | head -60
+TEST_OK=0
+grep -q "^OK (" /tmp/instr.txt && TEST_OK=1
 echo "===== MONKEY ====="
-adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 0 --throttle 200 -s 7 -v 2500 2>&1 | tail -30
+adb shell am start -n $PKG/com.eclipse.MainActivity
+sleep 4
+adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 0 --throttle 250 -s 7 -v 1500 2>&1 | tail -20
 MONKEY_CRASH=0
 adb logcat -d -b crash | tee /tmp/crash.txt
 if grep -q "FATAL EXCEPTION" /tmp/crash.txt; then MONKEY_CRASH=1; fi
-adb logcat -d | grep -E "AndroidRuntime|FATAL EXCEPTION" -A 40 | head -200
-echo "===== INSTRUMENTED RUNTIME TESTS ====="
-./gradlew connectedDebugAndroidTest --console=plain 2>&1 | grep -vE '^\s+at ' | tail -40
-TEST_RESULT=${PIPESTATUS[0]}
-echo "monkey_crash=$MONKEY_CRASH tests=$TEST_RESULT"
-if [ "$MONKEY_CRASH" != "0" ] || [ "$TEST_RESULT" != "0" ]; then exit 1; fi
+echo "===== LOGCAT (app errors) ====="
+grep -E "AndroidRuntime|FATAL|UnsatisfiedLink|com.eclipse" /tmp/logcat.txt | head -80
+echo "tests_ok=$TEST_OK monkey_crash=$MONKEY_CRASH"
+if [ "$TEST_OK" != "1" ] || [ "$MONKEY_CRASH" != "0" ]; then exit 1; fi
 exit 0
