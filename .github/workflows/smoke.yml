@@ -3,7 +3,7 @@ name: Smoke test on emulator
 on:
   workflow_dispatch:
   push:
-    paths: [".github/workflows/smoke.yml"]
+    paths: [".github/workflows/smoke.yml", ".github/smoke.sh", "app/src/androidTest/**"]
 
 permissions:
   contents: read

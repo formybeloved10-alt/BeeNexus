@@ -26,4 +26,12 @@ sleep 3
 echo "===== CRASHES AFTER MONKEY ====="
 adb logcat -d -b crash
 adb logcat -d | grep -E "AndroidRuntime|FATAL EXCEPTION" -A 40 | head -300
+echo "===== OVERLAY TEST ====="
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+adb logcat -c
+./gradlew connectedDebugAndroidTest --console=plain 2>&1 | tail -40
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
+echo "===== OVERLAY CRASHES ====="
+adb logcat -d -b crash
+adb logcat -d | grep -E "AndroidRuntime|FATAL EXCEPTION|OverlayService|WindowManager.*beenexus|BadToken" -A 30 | head -300
 exit 0

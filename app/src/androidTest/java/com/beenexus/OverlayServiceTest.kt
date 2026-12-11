@@ -32,6 +32,9 @@ class OverlayServiceTest {
         assertTrue(OverlayController.start(context))
         waitFor { OverlayService.running.value }
         assertTrue(OverlayService.running.value)
+        // Держим панель 8 секунд: за это время отрабатывают composition, анимации и автоимпорт.
+        Thread.sleep(8_000)
+        assertTrue("Панель упала после запуска", OverlayService.running.value)
 
         OverlayController.stop(context)
         waitFor { !OverlayService.running.value }
