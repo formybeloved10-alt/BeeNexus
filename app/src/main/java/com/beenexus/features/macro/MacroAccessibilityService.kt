@@ -268,15 +268,35 @@ class MacroAccessibilityService : AccessibilityService() {
     private suspend fun placeSprinklers(cfg: MacroConfig) {
         if (cfg.sprinklers <= 0 || CalPoint.SPRINKLER !in cfg.points) return
         MacroRuntime.log("Ставлю спринклеры: ${cfg.sprinklers}")
+        var placed = 0
         Patterns.sprinklerLayout(cfg.sprinklers, SPRINKLER_SPACING_MS).forEach { step ->
             if (step == null) {
-                tap(cfg, CalPoint.SPRINKLER)
-                delay(800)
+                if (placed > 0 && CalPoint.JUMP in cfg.points) {
+                    // Второй и следующие ставим в прыжке: так игра даёт поставить их рядом с первым.
+                    jumpAndTap(cfg, CalPoint.SPRINKLER)
+                } else {
+                    tap(cfg, CalPoint.SPRINKLER)
+                }
+                placed++
+                delay(900)
             } else {
                 runMove(cfg, step, taps = false)
             }
         }
         releaseJoystick()
+    }
+
+    /** Прыжок и в верхней точке — нажатие [point] (одним жестом, чтобы ничего не потерялось). */
+    private suspend fun jumpAndTap(cfg: MacroConfig, point: CalPoint) {
+        val jump = cfg.points[CalPoint.JUMP]?.let { px(it) } ?: return
+        val target = cfg.points[point]?.let { px(it) } ?: return
+        waitForRoblox()
+        releaseJoystick()
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(jump.first, jump.second) }, 0, BUTTON_MS))
+            .addStroke(GestureDescription.StrokeDescription(Path().apply { moveTo(target.first, target.second) }, JUMP_PLACE_MS, BUTTON_MS))
+            .build()
+        dispatch(g)
     }
 
     /**
@@ -490,13 +510,15 @@ class MacroAccessibilityService : AccessibilityService() {
             val left = end - System.currentTimeMillis()
             if (left <= 15) break
             waitForRoblox()
-            val seg = min(left, SEGMENT_MS)
+            val seg = min(left, if (tapPoint == null) SIMPLE_SEGMENT_MS else SEGMENT_MS)
             val path = Path().apply {
                 moveTo(joystick.first, joystick.second)
                 lineTo(tx, ty)
+                // Время жеста делится по длине пути: «дрожание» у края должно быть намного длиннее разгона,
+                // чтобы палец доходил до края за ~40 мс и дальше держался там.
                 val dist = kotlin.math.hypot(tx - joystick.first, ty - joystick.second)
-                val zig = (dist * 20 / 4).toInt().coerceIn(40, 4000)
-                for (i in 0 until zig) lineTo(tx + if (i % 2 == 0) 2f else -2f, ty)
+                val zig = (dist * (seg / 40f - 1f) / 6f).toInt().coerceIn(40, 20_000)
+                for (i in 0 until zig) lineTo(tx + if (i % 2 == 0) 3f else -3f, ty)
             }
             val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, seg))
             val extra = (if (first) quick else emptyList()) + tapStrokes(cfg, tapPoint, seg, 1 + (if (first) quick.size else 0))
@@ -513,11 +535,15 @@ class MacroAccessibilityService : AccessibilityService() {
         if (move.press) {
             val p = promptPoint?.takeIf { System.currentTimeMillis() - promptAt < PROMPT_FRESH_MS }
                 ?: cfg.points[CalPoint.MAKE_HONEY]?.let { px(it) }
-            p?.let { out += GestureDescription.StrokeDescription(Path().apply { moveTo(it.first, it.second) }, 0, BUTTON_MS) }
+            p?.let {
+                out += GestureDescription.StrokeDescription(Path().apply { moveTo(it.first, it.second) }, 0, BUTTON_MS)
+                // Второе нажатие — на случай, если игра не заметила первое (после выстрела кнопка исчезает, тап уходит в пустоту).
+                out += GestureDescription.StrokeDescription(Path().apply { moveTo(it.first, it.second) }, 130, BUTTON_MS)
+            }
         }
         val jump = cfg.points[CalPoint.JUMP]?.let { px(it) }
         if (jump != null) {
-            val start = if (move.press) 160L else 0L
+            val start = if (move.press) 260L else 0L
             repeat(move.jumps.coerceIn(0, 3)) { i ->
                 out += GestureDescription.StrokeDescription(Path().apply { moveTo(jump.first, jump.second) }, start + i * JUMP_GAP_MS, BUTTON_MS)
             }
@@ -578,18 +604,18 @@ class MacroAccessibilityService : AccessibilityService() {
         walk(cfg, Dir.RIGHT, 2.0, jumps = 1)
         walk(cfg, Dir.UP_RIGHT, 1.5)
         releaseJoystick()
-        repeat(4) { attempt ->
-            delay(250)
+        // Ждём кнопку пушки на месте (не двигаемся — иначе можно упасть с платформы).
+        repeat(3) {
+            delay(300)
             val p = findText(CANNON_WORDS)
             if (p != null) {
                 promptPoint = p; promptAt = System.currentTimeMillis()
                 MacroRuntime.log("У пушки")
                 return
             }
-            if (attempt < 3) { walk(cfg, Dir.LEFT, 1.5); releaseJoystick() }
         }
         promptPoint = null
-        MacroRuntime.log("Надпись у пушки не распознана — жму кнопку действия по калибровке")
+        MacroRuntime.log("Кнопку пушки не прочитал — жму кнопку действия по калибровке")
     }
 
     /**
@@ -655,7 +681,7 @@ class MacroAccessibilityService : AccessibilityService() {
     private suspend fun findText(words: List<String>): Pair<Float, Float>? {
         if (Build.VERSION.SDK_INT < 30) return null
         val bmp = capture() ?: return null
-        val top = (bmp.height * 0.07f).toInt()
+        val top = 0   // кнопка пушки / Make Honey — сверху посередине, ничего не обрезаем
         val part = Bitmap.createBitmap(bmp, 0, top, bmp.width, bmp.height - top)
         val (sw, sh) = screen()
         val scaleX = sw / bmp.width
@@ -720,6 +746,9 @@ class MacroAccessibilityService : AccessibilityService() {
         private const val CANCEL_WINDOW_MS = 6_000L
         private const val CANCEL_LIMIT = 5
         private const val JUMP_GAP_MS = 260L
+        private const val JUMP_PLACE_MS = 280L
+        /** В простом режиме жестов палец отрывается реже: длинные куски для ходьбы. */
+        private const val SIMPLE_SEGMENT_MS = 8_000L
         private const val PROMPT_FRESH_MS = 8_000L
         private const val HIVE_STEP_TILES = 1.5
         private const val HIVE_MAX_TILES = 72.0

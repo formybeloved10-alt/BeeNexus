@@ -86,7 +86,7 @@ private val shapes = Shapes(
 )
 
 @Composable
-fun NexusTheme(reduceMotion: Boolean = false, content: @Composable () -> Unit) {
+fun NexusTheme(reduceMotion: Boolean = true, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
         MaterialTheme(colorScheme = scheme, typography = typography, shapes = shapes, content = content)
     }

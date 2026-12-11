@@ -77,12 +77,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun NexusBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val reduce = LocalReduceMotion.current
-    val transition = rememberInfiniteTransition(label = "bg")
-    val phase by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(16_000, easing = LinearEasing), RepeatMode.Reverse),
-        label = "bgPhase"
-    )
+    val phase = 0.5f   // фон без движения — меньше нагрузка и никакой «плавающей» анимации
     Box(
         modifier
             .fillMaxSize()
@@ -145,7 +140,7 @@ fun GlassCard(
     val shape = RoundedCornerShape(22.dp)
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.98f else 1f, spring(stiffness = Spring.StiffnessMediumLow), label = "cardScale")
+    val scale = if (pressed) 0.98f else 1f   // мгновенный отклик без анимации
     Column(
         modifier
             .then(if (animateIn) Modifier.appear(distance = 28f) else Modifier)
@@ -161,7 +156,6 @@ fun GlassCard(
             )
             .border(BorderStroke(1.dp, glassBorder), shape)
             .then(if (onClick != null) Modifier.clickable(interaction, indication = null, onClick = onClick) else Modifier)
-            .animateContentSize()
             .padding(contentPadding),
         content = content
     )
@@ -219,8 +213,8 @@ fun StatTile(label: String, value: String, modifier: Modifier = Modifier, accent
 fun NexusSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val reduce = LocalReduceMotion.current
     val offset by animateDpAsState(if (checked) 20.dp else 0.dp, if (reduce) tween(0) else spring(dampingRatio = 0.6f, stiffness = 500f), label = "thumb")
-    val track by animateColorAsState(if (checked) NexusColors.Violet else Color.White.copy(alpha = 0.12f), label = "track")
-    val thumb by animateColorAsState(if (checked) NexusColors.Gold else NexusColors.TextSecondary, label = "thumbColor")
+    val track = if (checked) NexusColors.Violet else Color.White.copy(alpha = 0.12f)
+    val thumb = if (checked) NexusColors.Gold else NexusColors.TextSecondary
     Box(
         modifier
             .size(width = 46.dp, height = 26.dp)
@@ -253,7 +247,7 @@ fun NexusButton(
     }
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, label = "btn")
+    val scale = if (pressed) 0.96f else 1f
     Row(
         modifier
             .scale(scale)
@@ -276,8 +270,8 @@ fun NexusButton(
 
 @Composable
 fun NexusChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, accent: Color = NexusColors.Violet) {
-    val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f), label = "chip")
-    val border by animateColorAsState(if (selected) accent else NexusColors.GlassBorder, label = "chipBorder")
+    val bg = if (selected) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.06f)
+    val border = if (selected) accent else NexusColors.GlassBorder
     Text(
         text,
         modifier = modifier

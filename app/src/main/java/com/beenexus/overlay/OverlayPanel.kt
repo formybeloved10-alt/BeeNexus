@@ -108,7 +108,7 @@ fun OverlayPanel(
     var size by remember { mutableStateOf(IntSize.Zero) }
     // Сообщаем сервису итоговый размер после анимации — он плавно подвинет окно в пределы экрана.
     LaunchedEffect(size, current) {
-        if (size != IntSize.Zero) { delay(140); onSize(size.width, size.height) }
+        if (size != IntSize.Zero) onSize(size.width, size.height)
     }
     val drag = Modifier.pointerInput(Unit) {
         detectDragGestures(onDragEnd = onDragEnd, onDragCancel = onDragEnd) { change, amount ->
@@ -117,17 +117,9 @@ fun OverlayPanel(
         }
     }
 
-    AnimatedContent(
-        targetState = current,
-        transitionSpec = {
-            (fadeIn(tween(220)) + scaleIn(initialScale = 0.7f, animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f)))
-                .togetherWith(fadeOut(tween(140)) + scaleOut(targetScale = 0.8f, animationSpec = tween(140)))
-                .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.85f, stiffness = 380f) })
-        },
-        label = "overlay",
-        modifier = Modifier.alpha(s.settings.overlayOpacity).onSizeChanged { size = it }
-    ) { m ->
-        when (m) {
+    // Переключение режимов мгновенное, без анимаций.
+    Box(Modifier.alpha(s.settings.overlayOpacity).onSizeChanged { size = it }) {
+        when (current) {
             PanelMode.BUBBLE -> Bubble(s, drag) { onModeChange(PanelMode.EXPANDED) }
             PanelMode.EXPANDED -> ExpandedPanel(
                 s, drag,
@@ -162,13 +154,7 @@ private fun Bubble(s: NexusSnapshot, drag: Modifier, onClick: () -> Unit) {
     val top = s.priorities.firstOrNull()
     val urgent = top != null && top.score >= 80
     val reduce = LocalReduceMotion.current
-    val pulse = rememberInfiniteTransition(label = "pulse")
-    val scale by pulse.animateFloat(
-        initialValue = 1f,
-        targetValue = if (urgent && !reduce) 1.08f else 1f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "pulseScale"
-    )
+    val scale = 1f
     Box(contentAlignment = Alignment.TopEnd) {
         Box(
             Modifier
@@ -208,7 +194,6 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             .clip(shape)
             .background(Brush.verticalGradient(listOf(NexusColors.Graphite2, NexusColors.DeepPurple)))
             .border(1.dp, NexusColors.GlassBorder, shape)
-            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = 420f))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -242,7 +227,7 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
                 QuickChip("⟳ Конверт", NexusColors.Blue) { actions.converted(say) }
                 QuickChip("⚡ Буст", NexusColors.Gold) { showBoosts = !showBoosts }
             }
-            AnimatedVisibility(showBoosts, enter = expandVertically(spring(stiffness = 500f)) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            if (showBoosts) {
               Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 val list = actions.quickItems(s)
                 if (list.isEmpty()) {

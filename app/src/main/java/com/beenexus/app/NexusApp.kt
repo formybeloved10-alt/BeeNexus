@@ -154,8 +154,8 @@ private fun NexusBottomBar(current: TopDestination, onSelect: (TopDestination) -
     ) {
         TopDestination.entries.forEach { dest ->
             val selected = dest == current
-            val bg by animateColorAsState(if (selected) NexusColors.Violet.copy(alpha = 0.28f) else Color.Transparent, label = "navBg")
-            val tint by animateColorAsState(if (selected) NexusColors.Gold else NexusColors.TextSecondary, label = "navTint")
+            val bg = if (selected) NexusColors.Violet.copy(alpha = 0.28f) else Color.Transparent
+            val tint = if (selected) NexusColors.Gold else NexusColors.TextSecondary
             Row(
                 Modifier
                     .clip(RoundedCornerShape(20.dp))
@@ -165,7 +165,7 @@ private fun NexusBottomBar(current: TopDestination, onSelect: (TopDestination) -
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(dest.icon, contentDescription = dest.label, tint = tint, modifier = Modifier.size(22.dp))
-                AnimatedVisibility(selected, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+                if (selected) {
                     Row {
                         Spacer(Modifier.width(6.dp))
                         Text(dest.label, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, maxLines = 1)

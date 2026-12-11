@@ -367,6 +367,11 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
         val sx = lp.x
         val sy = lp.y
         if (sx == targetX && sy == targetY) { onEnd(); return }
+        // Без анимации: окно сразу встаёт на место.
+        lp.x = targetX; lp.y = targetY
+        runCatching { windowManager?.updateViewLayout(view, lp) }
+        onEnd()
+        return
         snapAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 320
             interpolator = OvershootInterpolator(0.8f)
