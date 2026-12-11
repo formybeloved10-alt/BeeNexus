@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -27,6 +30,7 @@ import com.beenexus.features.macro.MacroRequest
 import com.beenexus.features.macro.MacroRuntime
 import com.beenexus.features.macro.domain.MacroConfig
 import com.beenexus.features.macro.domain.MacroMode
+import com.beenexus.features.macro.domain.RouteParser
 
 /** Вкладка «Макрос» на плавающей панели: всё управление макросом без захода в приложение. */
 @Composable
@@ -34,7 +38,7 @@ fun MacroTab(actions: OverlayActions, say: (String) -> Unit, onHide: () -> Unit,
     val rt by MacroRuntime.state.collectAsStateWithLifecycle()
     val cfg by actions.macroConfig.collectAsStateWithLifecycle(MacroConfig())
 
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.heightIn(max = 250.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         // Статус
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(if (rt.running) NexusColors.Success else if (rt.serviceConnected) NexusColors.Gold else NexusColors.Danger))
@@ -77,8 +81,8 @@ fun MacroTab(actions: OverlayActions, say: (String) -> Unit, onHide: () -> Unit,
             }
         }
 
-        // Поле: Авто (Adaptive AI) или одно из полей с маршрутом
-        val options = listOf<String?>(null) + cfg.routes.keys.sorted()
+        // Поле: Авто (Adaptive AI) или любое из 17 полей (встроенные маршруты)
+        val options = listOf<String?>(null) + GameCatalog.fields.filter { cfg.hasRoute(it.id) }.map { it.id }
         val idx = options.indexOf(cfg.fixedField).coerceAtLeast(0)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Arrow("◀") { actions.updateMacro { it.copy(fixedField = options[(idx - 1 + options.size) % options.size]) } }
@@ -89,20 +93,43 @@ fun MacroTab(actions: OverlayActions, say: (String) -> Unit, onHide: () -> Unit,
             )
             Arrow("▶") { actions.updateMacro { it.copy(fixedField = options[(idx + 1) % options.size]) } }
         }
-        if (cfg.mode == MacroMode.FULL && cfg.routes.isEmpty()) {
-            Text("Маршрутов нет: задай их в приложении (Расширенный режим → Modules → MACRO)", style = MaterialTheme.typography.labelSmall, color = NexusColors.Warning)
+        if (cfg.mode == MacroMode.FULL) {
+            // Путь: пушка или пешком
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                QuickChipPublic("🚀 Пушка", if (cfg.useCannon) NexusColors.Violet else NexusColors.Glass, Modifier.weight(1f)) {
+                    actions.updateMacro { it.copy(useCannon = true) }
+                }
+                QuickChipPublic("🚶 Пешком", if (!cfg.useCannon) NexusColors.Violet else NexusColors.Glass, Modifier.weight(1f)) {
+                    actions.updateMacro { it.copy(useCannon = false) }
+                }
+            }
+            Stepper("Улей №", cfg.hiveSlot.toString(),
+                minus = { actions.updateMacro { it.copy(hiveSlot = (it.hiveSlot - 1).coerceAtLeast(1)) } },
+                plus = { actions.updateMacro { it.copy(hiveSlot = (it.hiveSlot + 1).coerceAtMost(6)) } })
+            Stepper("Скорость", cfg.speed.toInt().toString(),
+                minus = { actions.updateMacro { it.copy(speed = (it.speed - 1).coerceAtLeast(RouteParser.MIN_SPEED)) } },
+                plus = { actions.updateMacro { it.copy(speed = (it.speed + 1).coerceAtMost(RouteParser.MAX_SPEED)) } })
+            Text("Перед СТАРТОМ: встань у своего улья, камера смотрит на улей. Улей №1 — ближний к пушке; номер уточнится сам.",
+                style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
         }
 
         // Спринклеры
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Спринклеры", style = MaterialTheme.typography.labelMedium, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
-            Arrow("−") { actions.updateMacro { it.copy(sprinklers = (it.sprinklers - 1).coerceAtLeast(0)) } }
-            Text(" ${cfg.sprinklers} ", style = MaterialTheme.typography.titleSmall, color = NexusColors.Gold)
-            Arrow("+") { actions.updateMacro { it.copy(sprinklers = (it.sprinklers + 1).coerceAtMost(4)) } }
-        }
+        Stepper("Спринклеры", cfg.sprinklers.toString(),
+            minus = { actions.updateMacro { it.copy(sprinklers = (it.sprinklers - 1).coerceAtLeast(0)) } },
+            plus = { actions.updateMacro { it.copy(sprinklers = (it.sprinklers + 1).coerceAtMost(4)) } })
 
         // Последние строки журнала
         rt.log.take(2).forEach { Text(it, style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
+}
+
+@Composable
+private fun Stepper(label: String, value: String, minus: () -> Unit, plus: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
+        Arrow("−", minus)
+        Text(" $value ", style = MaterialTheme.typography.titleSmall, color = NexusColors.Gold)
+        Arrow("+", plus)
     }
 }
 

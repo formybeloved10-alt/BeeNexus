@@ -54,7 +54,7 @@ jobs:
           TAG="build-${{ github.run_number }}"
           gh release create "$TAG" BeeNexus.apk \
             --repo "${{ github.repository }}" \
-            --title "BEE NEXUS 1.6.0 (сборка ${{ github.run_number }})" \
+            --title "BEE NEXUS 1.7.0 (сборка ${{ github.run_number }})" \
             --notes "Debug APK, собран GitHub Actions из коммита ${{ github.sha }}." \
             --latest
 

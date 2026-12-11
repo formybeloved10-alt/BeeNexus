@@ -1,5 +1,6 @@
 package com.beenexus
 
+import com.beenexus.features.macro.domain.BuiltInPaths
 import com.beenexus.features.macro.domain.CalPoint
 import com.beenexus.features.macro.domain.Dir
 import com.beenexus.features.macro.domain.GatherPattern
@@ -13,6 +14,7 @@ import com.beenexus.features.macro.domain.RouteAction
 import com.beenexus.features.macro.domain.RouteParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,7 +70,8 @@ class MacroDomainTest {
             points = mapOf(CalPoint.JOYSTICK to NPoint(0.15f, 0.8f), CalPoint.MAKE_HONEY to NPoint(0.5f, 0.85f)),
             pattern = GatherPattern.CIRCLE, size = 1.4f, tapIntervalMs = 250, convertAt = 0.9, maxGatherMinutes = 20,
             mode = MacroMode.GATHER_ONLY, fixedField = "pine_tree",
-            routes = mapOf("pine_tree" to "U:3, R:1.5"), returnRoutes = mapOf("pine_tree" to "L:1.5, D:3")
+            routes = mapOf("pine_tree" to "U:3, R:1.5"), returnRoutes = mapOf("pine_tree" to "L:1.5, D:3"),
+            hiveSlot = 4, speed = 33.0, useCannon = false, bees = 35
         )
         assertEquals(cfg, MacroConfig.decode(cfg.encode()))
     }
@@ -77,13 +80,14 @@ class MacroDomainTest {
     fun returnRouteDefaultsToReverse() {
         val cfg = MacroConfig(routes = mapOf("bamboo" to "U:2, R:1"))
         assertEquals(listOf(Dir.LEFT, Dir.DOWN), cfg.returnRoute("bamboo")!!.map { it.dir })
-        assertNull(cfg.returnRoute("rose"))
+        assertNotNull(cfg.returnRoute("rose"))   // встроенный
+        assertNull(cfg.returnRoute("no_such_field"))
     }
 
     @Test
     fun missingPointsDependOnMode() {
         val cfg = MacroConfig(points = mapOf(CalPoint.JOYSTICK to NPoint(0.1f, 0.8f), CalPoint.TAP_AREA to NPoint(0.7f, 0.5f)))
-        assertEquals(listOf(CalPoint.MAKE_HONEY), cfg.missingPoints)
+        assertEquals(listOf(CalPoint.JUMP, CalPoint.MAKE_HONEY), cfg.missingPoints)
         assertTrue(cfg.copy(mode = MacroMode.GATHER_ONLY).missingPoints.isEmpty())
     }
 
@@ -117,7 +121,8 @@ class MacroDomainTest {
         assertEquals(r.moves, RouteParser.parse(RouteParser.format(r.moves)).moves)
         assertFalse(RouteParser.reversible(r.moves))
         val cfg = MacroConfig(routes = mapOf("pine_tree" to "R:1.5, C, UR:3"))
-        assertNull(cfg.returnRoute("pine_tree"))   // с пушкой обратно — только отдельный маршрут
+        // свой путь с пушкой задом наперёд не проходится — обратно идёт встроенный маршрут
+        assertEquals(RouteAction.FIND_HIVE, cfg.returnRoute("pine_tree")!!.last().action)
         assertEquals(1, cfg.copy(returnRoutes = mapOf("pine_tree" to "D:5")).returnRoute("pine_tree")!!.size)
     }
 
@@ -140,10 +145,80 @@ class MacroDomainTest {
 
     @Test
     fun sprinklersRequireSlotCalibration() {
-        val pts = mapOf(CalPoint.JOYSTICK to NPoint(0.1f, 0.8f), CalPoint.TAP_AREA to NPoint(0.7f, 0.5f), CalPoint.MAKE_HONEY to NPoint(0.5f, 0.8f))
+        val pts = mapOf(CalPoint.JOYSTICK to NPoint(0.1f, 0.8f), CalPoint.TAP_AREA to NPoint(0.7f, 0.5f), CalPoint.MAKE_HONEY to NPoint(0.5f, 0.8f),
+            CalPoint.JUMP to NPoint(0.9f, 0.8f))
         assertTrue(MacroConfig(points = pts).missingPoints.isEmpty())
         assertEquals(listOf(CalPoint.SPRINKLER), MacroConfig(points = pts, sprinklers = 2).missingPoints)
         val cfg = MacroConfig(points = pts, sprinklers = 3)
         assertEquals(3, MacroConfig.decode(cfg.encode()).sprinklers)
+    }
+
+    @Test
+    fun builtInPathsParseForAllFields() {
+        assertEquals(17, BuiltInPaths.fields.size)
+        BuiltInPaths.fields.forEach { (id, p) ->
+            listOf(p.goCannon, p.goWalk, p.backBig, p.backMid, p.backSmall, p.backWalk).forEach { text ->
+                val r = RouteParser.parse(text, 28.0, 2)
+                assertTrue("$id: ${r.errors}", r.errors.isEmpty())
+                assertTrue(id, r.moves.isNotEmpty())
+            }
+            // на поле — от улья: сначала прижаться к улью (вверх), потом вправо к рампе
+            val go = RouteParser.parse(p.goWalk).moves
+            assertEquals(Dir.UP, go[0].dir); assertEquals(Dir.RIGHT, go[1].dir)
+            // к улью — в конце поиск своего улья
+            listOf(p.backBig, p.backMid, p.backSmall, p.backWalk).forEach {
+                assertEquals(id, RouteAction.FIND_HIVE, RouteParser.parse(it).moves.last().action)
+            }
+        }
+        // Через пушку летим на поля «дальше» стартовых
+        assertTrue(RouteParser.parse(BuiltInPaths.go("pine_tree", true)!!).moves.any { it.action == RouteAction.AT_CANNON })
+        assertTrue(RouteParser.parse(BuiltInPaths.go("pine_tree", true)!!).moves.any { it.jumps == 2 })
+        assertFalse(RouteParser.parse(BuiltInPaths.go("pine_tree", false)!!).moves.any { it.action == RouteAction.AT_CANNON })
+    }
+
+    @Test
+    fun tilesUseSpeed() {
+        assertEquals(1000L, RouteParser.tilesToMs(7.0, 28.0))
+        assertEquals(500L, RouteParser.tilesToMs(7.0, 56.0))
+        val slow = RouteParser.parse("R@14", speed = 28.0).moves.single().ms
+        val fast = RouteParser.parse("R@14", speed = 40.0).moves.single().ms
+        assertEquals(2000L, slow); assertEquals(1400L, fast)
+    }
+
+    @Test
+    fun rampDependsOnHiveSlot() {
+        val r1 = RouteParser.parse("RAMP", 28.0, 1).moves
+        val r3 = RouteParser.parse("RAMP", 28.0, 3).moves
+        assertEquals(RouteParser.tilesToMs(5.2, 28.0), r1[1].ms)
+        assertEquals(RouteParser.tilesToMs(23.6, 28.0), r3[1].ms)
+    }
+
+    @Test
+    fun prefixesJumpTwiceAndPress() {
+        val r = RouteParser.parse("E+W:0.1, J2+L:1, J, J, U:0.5, E")
+        assertTrue(r.errors.isEmpty())
+        assertTrue(r.moves[0].press)
+        assertEquals(2, r.moves[1].jumps)
+        assertEquals(2, r.moves[2].jumps)      // два отдельных J
+        assertTrue(r.moves[3].press)           // E в конце → короткое ожидание с нажатием
+        assertEquals(r.moves, RouteParser.parse(RouteParser.format(r.moves)).moves)
+        assertFalse(RouteParser.reversible(r.moves))
+    }
+
+    @Test
+    fun hiveSlotInference() {
+        assertEquals(1, MacroBrain.inferHiveSlot(5.2))
+        assertEquals(2, MacroBrain.inferHiveSlot(15.0))
+        assertEquals(6, MacroBrain.inferHiveSlot(51.0))
+        assertNull(MacroBrain.inferHiveSlot(28.2))   // между ульями — не уверены
+        assertNull(MacroBrain.inferHiveSlot(80.0))
+    }
+
+    @Test
+    fun builtInBackDependsOnBees() {
+        val p = BuiltInPaths.fields.getValue("stump")
+        assertEquals(p.backBig, BuiltInPaths.back("stump", true, 30))
+        assertEquals(p.backSmall, BuiltInPaths.back("stump", true, 8))
+        assertEquals(p.backWalk, BuiltInPaths.back("stump", false, 30))
     }
 }

@@ -225,20 +225,22 @@ fun MacroScreen(onBack: () -> Unit) {
                     NexusChip("Своё поле", cfg.fixedField != null, { vm.update { c -> c.copy(fixedField = routeField ?: c.routes.keys.firstOrNull() ?: "pine_tree") } })
                 }
                 Text(
-                    if (cfg.fixedField == null) "Лучшее поле по Adaptive Smart Farm среди тех, для которых задан маршрут (сейчас советует: ${s.topField?.field?.name ?: "—"})."
+                    if (cfg.fixedField == null) "Лучшее поле по Adaptive Smart Farm (сейчас советует: ${s.topField?.field?.name ?: "—"}). Маршруты встроены для всех 17 полей."
                     else "Всегда: ${GameCatalog.field(cfg.fixedField)?.name}",
                     style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary
                 )
                 Spacer(Modifier.height(8.dp))
-                SectionHeader("Маршруты", "${cfg.routes.size} задано")
+                SectionHeader("Маршруты", "встроены для 17 полей · своих: ${cfg.routes.size}")
                 FieldChips(routeField, { routeField = it }, allowNone = false)
                 val f = routeField
                 if (f != null) {
                     Spacer(Modifier.height(6.dp))
-                    NexusTextField(toText, { toText = it }, "Улей → ${GameCatalog.field(f)?.name}", singleLine = false)
-                    val parsed = RouteParser.parse(toText)
+                    Text("Сейчас: ${cfg.routeSource(f)}. Оставь поля пустыми — будет встроенный маршрут.",
+                        style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
+                    NexusTextField(toText, { toText = it }, "Свой путь: улей → ${GameCatalog.field(f)?.name}", singleLine = false)
+                    val parsed = RouteParser.parse(toText, cfg.speed, cfg.hiveSlot)
                     Text(
-                        if (toText.isBlank()) "Например: R:1.5, U:2, C, UR:3 — направление:секунды, J — прыжок, W — ждать, C — выстрел из пушки (дальше руление в полёте)"
+                        if (toText.isBlank()) "Например: RAMP, CANNON, E+L:1.2, J2+L:1 — направление:секунды или @плитки, J/J2 — прыжок/парашют, E — кнопка действия, W — ждать"
                         else "${parsed.moves.size} шаг(ов), ${"%.1f".format(RouteParser.totalMs(parsed.moves) / 1000.0)} с" +
                             if (parsed.errors.isNotEmpty()) " · не понял: ${parsed.errors.joinToString()}" else "",
                         style = MaterialTheme.typography.bodySmall,
@@ -260,11 +262,11 @@ fun MacroScreen(onBack: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NexusButton("Тест туда", { start(MacroRequest.TestRoute(f, back = false)) }, Modifier.weight(1f),
-                            style = ButtonStyle.Secondary, enabled = !rt.running && cfg.routes.containsKey(f))
+                            style = ButtonStyle.Secondary, enabled = !rt.running && cfg.hasRoute(f))
                         NexusButton("Тест обратно", { start(MacroRequest.TestRoute(f, back = true)) }, Modifier.weight(1f),
-                            style = ButtonStyle.Secondary, enabled = !rt.running && cfg.routes.containsKey(f))
+                            style = ButtonStyle.Secondary, enabled = !rt.running && cfg.hasRoute(f))
                     }
-                    Text("Встань у своего улья (или на поле для «обратно»), нажми тест и открой Roblox. Подправь секунды, пока персонаж не будет доходить точно.",
+                    Text("Встань у своего улья (камера смотрит на улей) или на поле для «обратно», нажми тест и открой Roblox. Если персонаж не доходит — поправь скорость или номер улья на панели.",
                         style = MaterialTheme.typography.bodySmall, color = NexusColors.TextMuted)
                 }
             }

@@ -1,6 +1,8 @@
 package com.beenexus.features.macro.domain
 
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** Направление джойстика (относительно камеры в игре). */
@@ -14,11 +16,25 @@ enum class Dir(val code: String, val dx: Float, val dy: Float, val label: String
     }
 }
 
-/** Действие в маршруте. CANNON — нажать кнопку действия у пушки и лететь (дальше шаги руления). */
-enum class RouteAction(val code: String) { CANNON("C") }
+/**
+ * Действие в маршруте.
+ * CANNON («C») — нажать кнопку действия у пушки и подождать; AT_CANNON («CANNON») — подойти от рампы к красной пушке
+ * и убедиться, что она рядом; FIND_HIVE («HIVE») — идти влево вдоль ульев, пока не появится «Make Honey».
+ */
+enum class RouteAction(val code: String) { CANNON("C"), AT_CANNON("CANNON"), FIND_HIVE("HIVE") }
 
-/** Шаг движения: направление (null — стоять), длительность, прыжок в начале шага, действие. */
-data class Move(val dir: Dir?, val ms: Long, val jump: Boolean = false, val action: RouteAction? = null)
+/**
+ * Шаг движения: направление (null — стоять), длительность, действие.
+ * [jumps] — сколько раз нажать прыжок в начале шага (2 — раскрыть парашют), [press] — нажать кнопку действия в начале шага.
+ */
+data class Move(
+    val dir: Dir?,
+    val ms: Long,
+    val jump: Boolean = false,
+    val action: RouteAction? = null,
+    val jumps: Int = if (jump) 1 else 0,
+    val press: Boolean = false
+)
 
 enum class GatherPattern(val title: String) {
     SNAKE("Змейка"), SQUARE("Квадрат"), CIRCLE("Круг"), LINES("Линии")
@@ -88,46 +104,89 @@ object Patterns {
 
 /**
  * Маршрут одной строкой: «U:2.5, UR:1.2, J, R:0.8, W:1».
- * U/D/L/R/UL/UR/DL/DR — направление и секунды; J — прыжок (добавляется к следующему шагу); W — ожидание.
- * Можно «J+U:1.5» — прыжок и движение вверх.
+ * U/D/L/R/UL/UR/DL/DR — направление и секунды; «R@9.2» — направление и плитки (время по скорости персонажа);
+ * J — прыжок, J2 — двойной прыжок (парашют), E — кнопка действия (добавляются к следующему шагу); W — ожидание;
+ * C — выстрел из пушки; RAMP — от улья к рампе; CANNON — подойти к пушке; HIVE — найти свой улей.
+ * Можно «J+U:1.5» — прыжок и движение вверх, «E+R:0.6» — выстрел и руление вправо.
  */
 object RouteParser {
     data class Result(val moves: List<Move>, val errors: List<String>)
 
-    fun parse(text: String): Result {
+    /** Natro: одна плитка = 4 «стада»; время = плитки × 4000 / скорость (мс). */
+    fun tilesToMs(tiles: Double, speed: Double): Long = (tiles * 4000.0 / speed.coerceIn(MIN_SPEED, MAX_SPEED)).roundToLong()
+
+    /** От улья к рампе: прижаться к улью и пройти вправо мимо ульев с меньшими номерами. */
+    fun ramp(hiveSlot: Int, speed: Double): List<Move> = listOf(
+        Move(Dir.UP, tilesToMs(5.0, speed)),
+        Move(Dir.RIGHT, tilesToMs(9.2 * hiveSlot.coerceIn(1, 6) - 4, speed))
+    )
+
+    fun parse(text: String, speed: Double = DEFAULT_SPEED, hiveSlot: Int = 1): Result {
         val moves = mutableListOf<Move>()
         val errors = mutableListOf<String>()
-        var pendingJump = false
+        var pendingJumps = 0
+        var pendingPress = false
+        fun add(m: Move) {
+            moves += m.copy(jumps = m.jumps + pendingJumps, jump = m.jump || pendingJumps > 0, press = m.press || pendingPress)
+            pendingJumps = 0; pendingPress = false
+        }
         text.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { raw ->
-            var token = raw.uppercase(Locale.ROOT).replace(" ", "")
-            var jump = pendingJump
-            if (token.startsWith("J+")) { jump = true; token = token.removePrefix("J+") }
-            if (token == "J") { pendingJump = true; return@forEach }
-            if (token == "C" || token.startsWith("C:")) {
-                val wait = token.substringAfter(':', "1.5").replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 10.0)
-                if (wait == null) { errors += raw; return@forEach }
-                moves += Move(null, (wait * 1000).roundToLong(), jump, RouteAction.CANNON)
-                pendingJump = false
-                return@forEach
+            val parts0 = raw.uppercase(Locale.ROOT).replace(" ", "").split('+')
+            // Префиксы: J, J2, E
+            for (p in parts0.dropLast(1)) {
+                when {
+                    p == "E" -> pendingPress = true
+                    p.matches(Regex("J\\d?")) -> pendingJumps += p.drop(1).toIntOrNull() ?: 1
+                    else -> { errors += raw; return@forEach }
+                }
             }
-            val parts = token.split(':')
-            val secs = parts.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
-            if (parts.size != 2 || secs == null || secs <= 0 || secs > 30) { errors += raw; return@forEach }
-            val ms = (secs * 1000).roundToLong()
+            val token = parts0.last()
             when {
-                parts[0] == "W" -> moves += Move(null, ms, jump)
-                Dir.fromCode(parts[0]) != null -> moves += Move(Dir.fromCode(parts[0]), ms, jump)
+                token == "E" -> { pendingPress = true; return@forEach }
+                token.matches(Regex("J\\d?")) -> { pendingJumps += token.drop(1).toIntOrNull() ?: 1; return@forEach }
+                token == "RAMP" -> {
+                    val r = ramp(hiveSlot, speed)
+                    add(r[0]); moves += r[1]
+                    return@forEach
+                }
+                token == RouteAction.AT_CANNON.code -> { add(Move(null, 0, action = RouteAction.AT_CANNON)); return@forEach }
+                token == RouteAction.FIND_HIVE.code -> { add(Move(null, 0, action = RouteAction.FIND_HIVE)); return@forEach }
+                token == "C" || token.startsWith("C:") -> {
+                    val wait = token.substringAfter(':', "1.5").replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 10.0)
+                    if (wait == null) { errors += raw; return@forEach }
+                    add(Move(null, (wait * 1000).roundToLong(), action = RouteAction.CANNON))
+                    return@forEach
+                }
+            }
+            val tiles = token.contains('@')
+            val parts = token.split(':', '@')
+            val value = parts.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
+            val max = if (tiles) MAX_TILES else 30.0
+            if (parts.size != 2 || value == null || value <= 0 || value > max) { errors += raw; return@forEach }
+            val ms = if (tiles) tilesToMs(value, speed) else (value * 1000).roundToLong()
+            when {
+                parts[0] == "W" && !tiles -> add(Move(null, ms))
+                Dir.fromCode(parts[0]) != null -> add(Move(Dir.fromCode(parts[0]), ms))
                 else -> { errors += raw; return@forEach }
             }
-            pendingJump = false
         }
-        if (pendingJump) moves += Move(null, 300, true)
+        if (pendingJumps > 0 || pendingPress) add(Move(null, 300))
         return Result(moves, errors)
     }
 
     fun format(moves: List<Move>): String = moves.joinToString(", ") { m ->
-        val code = if (m.action == RouteAction.CANNON) "C" else m.dir?.code ?: "W"
-        (if (m.jump) "J+" else "") + code + ":" + String.format(Locale.US, "%.1f", m.ms / 1000.0).removeSuffix(".0")
+        val prefix = (if (m.press) "E+" else "") + when {
+            m.jumps > 1 -> "J${m.jumps}+"
+            m.jumps == 1 || m.jump -> "J+"
+            else -> ""
+        }
+        when (m.action) {
+            RouteAction.AT_CANNON, RouteAction.FIND_HIVE -> prefix + m.action.code
+            else -> {
+                val code = if (m.action == RouteAction.CANNON) "C" else m.dir?.code ?: "W"
+                prefix + code + ":" + String.format(Locale.US, "%.1f", m.ms / 1000.0).removeSuffix(".0")
+            }
+        }
     }
 
     fun totalMs(moves: List<Move>): Long = moves.sumOf { it.ms }
@@ -135,8 +194,13 @@ object RouteParser {
     /** Обратный путь: шаги в обратном порядке и противоположных направлениях (без Reset). */
     fun reverse(moves: List<Move>): List<Move> = moves.reversed().map { m -> m.copy(dir = m.dir?.let { opposite(it) }) }
 
-    /** Маршрут с пушкой нельзя пройти задом наперёд — нужен отдельный путь к улью. */
-    fun reversible(moves: List<Move>): Boolean = moves.none { it.action != null }
+    /** Маршрут с пушкой или прыжками нельзя пройти задом наперёд — нужен отдельный путь к улью. */
+    fun reversible(moves: List<Move>): Boolean = moves.none { it.action != null || it.press }
+
+    const val DEFAULT_SPEED = 28.0
+    const val MIN_SPEED = 10.0
+    const val MAX_SPEED = 80.0
+    const val MAX_TILES = 200.0
 
     fun opposite(d: Dir): Dir = when (d) {
         Dir.UP -> Dir.DOWN; Dir.DOWN -> Dir.UP; Dir.LEFT -> Dir.RIGHT; Dir.RIGHT -> Dir.LEFT
@@ -149,7 +213,7 @@ object RouteParser {
 enum class CalPoint(val title: String, val hint: String, val required: Boolean) {
     JOYSTICK("Джойстик", "Место слева внизу, где ты держишь палец для ходьбы", true),
     TAP_AREA("Зона взмахов", "Пустое место справа, тап по нему = взмах инструментом", true),
-    JUMP("Прыжок", "Кнопка прыжка справа внизу", false),
+    JUMP("Прыжок", "Кнопка прыжка справа внизу (нужна для пушки и парашюта)", true),
     MAKE_HONEY("Кнопка действия", "Кнопка внизу по центру: Make Honey у улья, выстрел у пушки", true),
     SPRINKLER("Слот спринклера", "Слот хотбара, где лежит спринклер", false)
 }
@@ -174,21 +238,43 @@ data class MacroConfig(
     val fixedField: String? = null,
     /** Сколько спринклеров ставить по прибытии на поле (0 — не ставить). */
     val sprinklers: Int = 0,
-    /** Маршрут «улей → поле». */
+    /** Свой маршрут «улей → поле» (если не задан — встроенный). */
     val routes: Map<String, String> = emptyMap(),
-    /** Необязательный маршрут «поле → улей»; если пусто — обратный к маршруту на поле. */
-    val returnRoutes: Map<String, String> = emptyMap()
+    /** Свой маршрут «поле → улей»; если пусто — обратный к своему маршруту на поле или встроенный. */
+    val returnRoutes: Map<String, String> = emptyMap(),
+    /** Номер улья: 1 — ближний к рампе и красной пушке. Уточняется автоматически на обратном пути. */
+    val hiveSlot: Int = 1,
+    /** Скорость персонажа (Movement Speed из статистики в игре, без бустов). */
+    val speed: Double = RouteParser.DEFAULT_SPEED,
+    /** Лететь из красной пушки, где можно (иначе пешком). */
+    val useCannon: Boolean = true,
+    /** Сколько пчёл в улье (от этого зависят доступные пушки на обратном пути). */
+    val bees: Int = 25
 ) {
     val missingPoints: List<CalPoint>
         get() = (CalPoint.entries.filter { it.required && it !in points }
             .filter { mode == MacroMode.FULL || it == CalPoint.JOYSTICK || it == CalPoint.TAP_AREA } +
             listOfNotNull(CalPoint.SPRINKLER.takeIf { sprinklers > 0 && it !in points })).distinct()
 
-    fun route(fieldId: String): List<Move>? = routes[fieldId]?.let { RouteParser.parse(it).moves.takeIf { m -> m.isNotEmpty() } }
+    private fun parsed(text: String?): List<Move>? =
+        text?.let { RouteParser.parse(it, speed, hiveSlot).moves.takeIf { m -> m.isNotEmpty() } }
+
+    /** Маршрут на поле: свой, если задан, иначе встроенный. */
+    fun route(fieldId: String): List<Move>? = parsed(routes[fieldId]) ?: parsed(BuiltInPaths.go(fieldId, useCannon))
 
     fun returnRoute(fieldId: String): List<Move>? =
-        returnRoutes[fieldId]?.let { RouteParser.parse(it).moves.takeIf { m -> m.isNotEmpty() } }
-            ?: route(fieldId)?.takeIf { RouteParser.reversible(it) }?.let { RouteParser.reverse(it) }
+        parsed(returnRoutes[fieldId])
+            ?: parsed(routes[fieldId])?.takeIf { RouteParser.reversible(it) }?.let { RouteParser.reverse(it) }
+            ?: parsed(BuiltInPaths.back(fieldId, useCannon, bees))
+
+    fun hasRoute(fieldId: String): Boolean = routes.containsKey(fieldId) || BuiltInPaths.fields.containsKey(fieldId)
+
+    /** Свой маршрут или встроенный — для подписи в интерфейсе. */
+    fun routeSource(fieldId: String): String = when {
+        routes.containsKey(fieldId) -> "свой"
+        BuiltInPaths.fields.containsKey(fieldId) -> if (useCannon) "встроенный, пушка" else "встроенный, пешком"
+        else -> "нет"
+    }
 
     /** Компактное хранение в DataStore (строка «ключ=значение» по строкам). */
     fun encode(): String = buildString {
@@ -203,6 +289,10 @@ data class MacroConfig(
         appendLine("mode=${mode.name}")
         fixedField?.let { appendLine("field=$it") }
         appendLine("sprinklers=$sprinklers")
+        appendLine("slot=$hiveSlot")
+        appendLine("speed=$speed")
+        appendLine("cannon=$useCannon")
+        appendLine("bees=$bees")
         routes.forEach { (f, r) -> appendLine("r.$f=${r.replace('\n', ',')}") }
         returnRoutes.forEach { (f, r) -> appendLine("b.$f=${r.replace('\n', ',')}") }
     }
@@ -233,7 +323,11 @@ data class MacroConfig(
                 fixedField = kv["field"],
                 sprinklers = kv["sprinklers"]?.toIntOrNull()?.coerceIn(0, 4) ?: 0,
                 routes = routes,
-                returnRoutes = back
+                returnRoutes = back,
+                hiveSlot = kv["slot"]?.toIntOrNull()?.coerceIn(1, 6) ?: d.hiveSlot,
+                speed = kv["speed"]?.toDoubleOrNull()?.coerceIn(RouteParser.MIN_SPEED, RouteParser.MAX_SPEED) ?: d.speed,
+                useCannon = kv["cannon"]?.toBooleanStrictOrNull() ?: d.useCannon,
+                bees = kv["bees"]?.toIntOrNull()?.coerceIn(0, 50) ?: d.bees
             )
         }
     }
@@ -272,4 +366,14 @@ object MacroBrain {
         (fill != null && fill <= 0.02) || waitedMs >= cfg.convertTimeoutSec * 1000L
 
     const val MAX_MISSED_READS = 8
+
+    /**
+     * Номер улья по пройденному от рампы влево пути: улей N находится в 9.2·N − 4 плитках от рампы (как в Natro).
+     * null — если путь не похож ни на один улей (персонаж, видимо, стоял не у рампы).
+     */
+    fun inferHiveSlot(tilesFromRamp: Double): Int? {
+        val n = ((tilesFromRamp + 4) / 9.2).roundToInt()
+        if (n !in 1..6) return null
+        return n.takeIf { abs(9.2 * n - 4 - tilesFromRamp) <= 3.5 }
+    }
 }
