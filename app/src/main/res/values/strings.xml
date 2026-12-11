@@ -6,4 +6,7 @@
     <string name="overlay_notification_title">BEE NEXUS — панель активна</string>
     <string name="overlay_notification_text">Нажмите «Выключить», чтобы полностью убрать панель</string>
     <string name="overlay_stop">Выключить</string>
+    <string name="macro_service_label">BEE NEXUS MACRO</string>
+    <string name="macro_service_summary">Макрос для Bee Swarm Simulator: ходьба по узору, взмахи, конвертация у улья</string>
+    <string name="macro_service_description">BEE NEXUS MACRO нажимает на экран вместо вас, только когда на экране Roblox и только после нажатия «Старт»: джойстик, взмахи инструментом и кнопку Make Honey. Для решений макрос делает снимок экрана и читает мёд и рюкзак. Он не читает память игры и не изменяет Roblox. Чтобы остановить макрос, нажмите кнопку громкости вниз или «Стоп».</string>
 </resources>

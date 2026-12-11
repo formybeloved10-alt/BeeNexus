@@ -59,6 +59,7 @@ import com.beenexus.design.NexusColors
 import com.beenexus.design.NexusTheme
 import com.beenexus.features.besthive.BestHiveScreen
 import com.beenexus.features.dashboard.DashboardScreen
+import com.beenexus.features.macro.MacroScreen
 import com.beenexus.features.modules.ModuleHost
 import com.beenexus.features.modules.ModulesScreen
 import com.beenexus.features.settings.SettingsScreen
@@ -89,7 +90,7 @@ fun NexusApp() {
         val entry by nav.currentBackStackEntryAsState()
         val route = entry?.destination?.route
         val current = TopDestination.entries.firstOrNull { it.route == route }
-            ?: if (route?.startsWith("module/") == true) TopDestination.MODULES else TopDestination.DASHBOARD
+            ?: if (route?.startsWith("module/") == true || route == "macro") TopDestination.MODULES else TopDestination.DASHBOARD
         val duration = if (settings.reduceMotion) 0 else 280
 
         NexusBackground {
@@ -110,7 +111,8 @@ fun NexusApp() {
                     composable(TopDestination.DASHBOARD.route) {
                         DashboardScreen(onOpenModule = openModule, onOpenRoute = { nav.navigateTop(it) })
                     }
-                    composable(TopDestination.MODULES.route) { ModulesScreen(onOpen = openModule) }
+                    composable(TopDestination.MODULES.route) { ModulesScreen(onOpen = openModule, onOpenMacro = { nav.navigate("macro") }) }
+                    composable("macro") { MacroScreen(onBack = { nav.popBackStack() }) }
                     composable(TopDestination.BEST_HIVE.route) { BestHiveScreen() }
                     composable(TopDestination.SMART_FARM.route) { SmartFarmScreen(onOpenModule = openModule, onOpenRoute = { nav.navigateTop(it) }) }
                     composable(TopDestination.STATISTICS.route) { StatisticsScreen() }

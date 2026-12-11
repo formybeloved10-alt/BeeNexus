@@ -15,6 +15,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.beenexus.core.models.ModuleId
 import com.beenexus.features.autoitems.domain.BoostMode
 import com.beenexus.features.besthive.domain.HivePreset
+import com.beenexus.features.macro.domain.MacroConfig
 import com.beenexus.features.smartfarm.domain.FarmGoal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -58,6 +59,7 @@ class SettingsRepository(private val context: Context) {
         val farmGoal = stringPreferencesKey("farm_goal")
         val autoImport = booleanPreferencesKey("auto_import")
         val lastShot = longPreferencesKey("last_screenshot_seen")
+        val macro = stringPreferencesKey("macro_config")
     }
 
     private val data: Flow<Preferences> = context.dataStore.data.catch { e ->
@@ -99,6 +101,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun lastScreenshotSeen(): Long = data.first()[Keys.lastShot] ?: System.currentTimeMillis()
     suspend fun setLastScreenshotSeen(t: Long) = context.dataStore.edit { it[Keys.lastShot] = t }
+
+    /** Настройки макроса (калибровка, узор, маршруты). */
+    val macroConfig: Flow<MacroConfig> = data.map { MacroConfig.decode(it[Keys.macro]) }
+    suspend fun saveMacroConfig(cfg: MacroConfig) = context.dataStore.edit { it[Keys.macro] = cfg.encode() }
 
     suspend fun setFarmGoal(g: FarmGoal) = context.dataStore.edit { it[Keys.farmGoal] = g.name }
     suspend fun setReduceMotion(v: Boolean) = context.dataStore.edit { it[Keys.reduceMotion] = v }

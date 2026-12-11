@@ -75,6 +75,8 @@ import com.beenexus.design.NexusColors
 import com.beenexus.design.NexusProgress
 import com.beenexus.design.accent
 import com.beenexus.design.icon
+import com.beenexus.features.macro.MacroRequest
+import com.beenexus.features.macro.MacroRuntime
 import com.beenexus.features.modules.moduleStatus
 import com.beenexus.features.shared.rememberNow
 import com.beenexus.features.smartfarm.honeyRange
@@ -225,6 +227,25 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             }
             QuickChip("⟳ Конверт", NexusColors.Blue) { actions.converted(say) }
             QuickChip("⚡ Буст", NexusColors.Gold) { showBoosts = !showBoosts }
+        }
+        // Макрос: старт/стоп прямо из игры. При старте панель прячется к краю, чтобы не мешать нажатиям.
+        val macro by MacroRuntime.state.collectAsStateWithLifecycle()
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            QuickChip(if (macro.running) "■ СТОП МАКРОС" else "🤖 СТАРТ МАКРОС", if (macro.running) NexusColors.Danger else NexusColors.Violet) {
+                if (macro.running) {
+                    MacroRuntime.stop()
+                    say("Макрос остановлен")
+                } else if (MacroRuntime.start(MacroRequest.Run(startAtHive = false))) {
+                    say("Макрос запущен — стоп: громкость вниз")
+                    onHide()
+                } else {
+                    say("Включи службу: BEE NEXUS → Modules → MACRO")
+                }
+            }
+        }
+        if (macro.running) {
+            Text("${macro.phase.title} · циклов ${macro.cycles}" + (macro.fill?.let { " · рюкзак ${(it * 100).toInt()}%" } ?: ""),
+                style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold, maxLines = 1)
         }
         AnimatedVisibility(showBoosts, enter = expandVertically(spring(stiffness = 500f)) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
           Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

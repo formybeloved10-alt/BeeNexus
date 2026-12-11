@@ -42,6 +42,7 @@ import com.beenexus.design.ScreenHeader
 import com.beenexus.design.accent
 import com.beenexus.design.icon
 import com.beenexus.features.autocollect.CollectScreen
+import com.beenexus.features.macro.MacroRuntime
 import com.beenexus.features.autoconvert.ConvertScreen
 import com.beenexus.features.autodig.DigScreen
 import com.beenexus.features.autofarm.FarmPlannerScreen
@@ -76,7 +77,7 @@ fun moduleStatus(id: ModuleId, s: NexusSnapshot): String = when (id) {
 }
 
 @Composable
-fun ModulesScreen(onOpen: (ModuleId) -> Unit) {
+fun ModulesScreen(onOpen: (ModuleId) -> Unit, onOpenMacro: () -> Unit = {}) {
     val vm = nexusViewModel { ModulesViewModel(it) }
     val s by vm.snapshot.collectAsStateWithLifecycle()
     LazyVerticalGrid(
@@ -87,7 +88,21 @@ fun ModulesScreen(onOpen: (ModuleId) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
-            ScreenHeader("Modules", "Ассистенты: расчёты, таймеры и подсказки. Игру они не управляют.")
+            ScreenHeader("Modules", "Ассистенты, таймеры и макрос для фарма")
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            val rt by MacroRuntime.state.collectAsStateWithLifecycle()
+            GlassCard(onClick = onOpenMacro, accent = NexusColors.Gold) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("🤖", style = MaterialTheme.typography.headlineSmall)
+                    Spacer(Modifier.size(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("BEE NEXUS MACRO", style = MaterialTheme.typography.titleMedium, color = NexusColors.TextPrimary)
+                        Text("Сам фармит, конвертирует и возвращается на поле", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
+                    }
+                    Text(if (rt.running) rt.phase.title else "Открыть", style = MaterialTheme.typography.labelMedium, color = NexusColors.Gold)
+                }
+            }
         }
         items(ModuleId.entries, key = { it.name }) { id ->
             val enabled = id in s.settings.enabledModules
