@@ -33,6 +33,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -97,7 +100,8 @@ fun OverlayPanel(
     onSize: (Int, Int) -> Unit,
     onOpenApp: () -> Unit,
     onClose: () -> Unit,
-    actions: OverlayActions
+    actions: OverlayActions,
+    onCalibrate: () -> Unit = {}
 ) {
     val s by state.collectAsStateWithLifecycle()
     val current by mode.collectAsStateWithLifecycle()
@@ -129,7 +133,7 @@ fun OverlayPanel(
                 s, drag,
                 onCollapse = { onModeChange(PanelMode.BUBBLE) },
                 onHide = { onModeChange(PanelMode.HIDDEN) },
-                onOpenApp = onOpenApp, onClose = onClose, actions = actions
+                onOpenApp = onOpenApp, onClose = onClose, actions = actions, onCalibrate = onCalibrate
             )
             PanelMode.HIDDEN -> HiddenTab(drag) { onModeChange(PanelMode.BUBBLE) }
         }
@@ -189,7 +193,7 @@ private fun Bubble(s: NexusSnapshot, drag: Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Unit, onHide: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit, actions: OverlayActions) {
+private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Unit, onHide: () -> Unit, onOpenApp: () -> Unit, onClose: () -> Unit, actions: OverlayActions, onCalibrate: () -> Unit) {
     val now = rememberNow()
     var feedback by remember { mutableStateOf<String?>(null) }
     var showBoosts by remember { mutableStateOf(false) }
@@ -220,136 +224,128 @@ private fun ExpandedPanel(s: NexusSnapshot, drag: Modifier, onCollapse: () -> Un
             PanelButton(Icons.Rounded.PowerSettingsNew, "Выключить панель", onClose, NexusColors.Danger)
         }
 
-        // Быстрые действия в одно касание (меняют только данные BEE NEXUS).
+        var tab by remember { mutableStateOf(0) }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            QuickChip(if (s.openSession == null) "▶ Сессия" else "■ Стоп", if (s.openSession == null) NexusColors.Success else NexusColors.Danger) {
-                actions.toggleSession(s, say)
-            }
-            QuickChip("⟳ Конверт", NexusColors.Blue) { actions.converted(say) }
-            QuickChip("⚡ Буст", NexusColors.Gold) { showBoosts = !showBoosts }
+            QuickChip("🤖 Макрос", if (tab == 0) NexusColors.Violet else NexusColors.Glass) { tab = 0 }
+            QuickChip("📊 Инфо", if (tab == 1) NexusColors.Violet else NexusColors.Glass) { tab = 1 }
         }
-        // Макрос: старт/стоп прямо из игры. При старте панель прячется к краю, чтобы не мешать нажатиям.
-        val macro by MacroRuntime.state.collectAsStateWithLifecycle()
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            QuickChip(if (macro.running) "■ СТОП МАКРОС" else "🤖 СТАРТ МАКРОС", if (macro.running) NexusColors.Danger else NexusColors.Violet) {
-                if (macro.running) {
-                    MacroRuntime.stop()
-                    say("Макрос остановлен")
-                } else if (MacroRuntime.start(MacroRequest.Run(startAtHive = false))) {
-                    say("Макрос запущен — стоп: громкость вниз")
-                    onHide()
-                } else {
-                    say("Включи службу: BEE NEXUS → Modules → MACRO")
+        feedback?.let { Text("✓ $it", style = MaterialTheme.typography.labelSmall, color = NexusColors.Success, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        if (tab == 0) {
+            MacroTab(actions, say, onHide, onCalibrate)
+        } else {
+          Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Быстрые действия в одно касание (меняют только данные BEE NEXUS).
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                QuickChip(if (s.openSession == null) "▶ Сессия" else "■ Стоп", if (s.openSession == null) NexusColors.Success else NexusColors.Danger) {
+                    actions.toggleSession(s, say)
+                }
+                QuickChip("⟳ Конверт", NexusColors.Blue) { actions.converted(say) }
+                QuickChip("⚡ Буст", NexusColors.Gold) { showBoosts = !showBoosts }
+            }
+            AnimatedVisibility(showBoosts, enter = expandVertically(spring(stiffness = 500f)) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val list = actions.quickItems(s)
+                if (list.isEmpty()) {
+                    Text("Нет предметов в инвентаре — укажи их в AUTO ITEMS.", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
+                } else list.forEach { (item, count) ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(10.dp)).background(NexusColors.Glass)
+                            .clickable { actions.startBoost(item, s, say); showBoosts = false }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(item.name, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("×$count · ${item.defaultMinutes} мин", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
+                    }
+                }
+              }
+            }
+            val readyCds = if (ModuleId.AUTO_COLLECT in s.settings.enabledModules) s.readyCooldowns else emptyList()
+            if (readyCds.isNotEmpty()) {
+                Text("ГОТОВО К СБОРУ — нажми после сбора", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
+                readyCds.take(3).forEach { cd ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(10.dp)).background(NexusColors.Success.copy(alpha = 0.16f))
+                            .clickable { actions.markCooldown(cd, say) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("✓ ${cd.dispenser.name}", style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("забрал", style = MaterialTheme.typography.labelSmall, color = NexusColors.Success)
+                    }
                 }
             }
-        }
-        if (macro.running) {
-            Text("${macro.phase.title} · циклов ${macro.cycles}" + (macro.fill?.let { " · рюкзак ${(it * 100).toInt()}%" } ?: ""),
-                style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold, maxLines = 1)
-        }
-        AnimatedVisibility(showBoosts, enter = expandVertically(spring(stiffness = 500f)) + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val list = actions.quickItems(s)
-            if (list.isEmpty()) {
-                Text("Нет предметов в инвентаре — укажи их в AUTO ITEMS.", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
-            } else list.forEach { (item, count) ->
-                Row(
-                    Modifier.clip(RoundedCornerShape(10.dp)).background(NexusColors.Glass)
-                        .clickable { actions.startBoost(item, s, say); showBoosts = false }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(item.name, style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text("×$count · ${item.defaultMinutes} мин", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
+
+            val top = s.priorities.firstOrNull()
+            Column(Modifier.clip(RoundedCornerShape(14.dp)).background(NexusColors.Violet.copy(alpha = 0.18f)).padding(10.dp)) {
+                Text("ПРИОРИТЕТ", style = MaterialTheme.typography.labelSmall, color = NexusColors.VioletSoft)
+                Text(top?.title ?: "Нет задач", style = MaterialTheme.typography.titleSmall, color = NexusColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (top != null) Text(top.reason, style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+
+            val spec = s.profile.specialization
+            Row {
+                Text("Улей: ", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
+                Text(spec?.title ?: "—", style = MaterialTheme.typography.bodySmall, color = NexusColors.pollen(spec?.color))
+                Spacer(Modifier.weight(1f))
+                Text("Поле: ", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
+                Text(s.topField?.field?.name?.removeSuffix(" Field") ?: "—", style = MaterialTheme.typography.bodySmall, color = NexusColors.Gold, maxLines = 1)
+            }
+
+            val forecast = s.bestForecast
+            val honey = forecast?.honey
+            if (forecast != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (honey != null) "Прогноз: ${honeyRange(honey)}" else "Прогноз: нужны замеры",
+                        style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1
+                    )
+                    Text(honey?.quality?.short ?: "ИНДЕКС", style = MaterialTheme.typography.labelSmall, color = qualityColor(honey?.quality))
+                }
+            }
+            s.adaptiveChange?.takeIf { s.now - it.at < 10 * 60_000L }?.let {
+                Text("↻ ${it.reason}", style = MaterialTheme.typography.labelSmall, color = NexusColors.BlueSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+
+            val fill = s.profile.bagFill
+            if (ModuleId.AUTO_CONVERT in s.settings.enabledModules && fill != null) {
+                Row {
+                    Text("Рюкзак", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
+                    Text(Format.percent(fill), style = MaterialTheme.typography.bodySmall, color = NexusColors.TextPrimary)
+                }
+                NexusProgress(fill.toFloat(), color = if (fill >= s.settings.convertThreshold) NexusColors.Danger else NexusColors.Blue, height = 5.dp)
+            }
+
+            if (ModuleId.AUTO_ITEMS in s.settings.enabledModules) {
+                s.activeBoosts.take(3).forEach { b ->
+                    Row {
+                        Text(GameCatalog.item(b.itemId)?.name ?: b.itemId, style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text(Format.duration(b.remainingMs(now)), style = MaterialTheme.typography.bodySmall, color = NexusColors.Gold)
+                    }
+                }
+            }
+
+            s.openSession?.let { session ->
+                Row {
+                    Text("Сессия", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
+                    Text(Format.duration(session.durationMs(now)), style = MaterialTheme.typography.bodySmall, color = NexusColors.TextPrimary)
+                }
+            }
+
+            val modules = ModuleId.entries.filter { it in s.settings.enabledModules }
+            if (modules.isNotEmpty()) {
+                Spacer(Modifier.height(2.dp))
+                Text("МОДУЛИ", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
+                modules.take(6).forEach { id ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(id.icon(), null, tint = id.accent(), modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(id.title, style = MaterialTheme.typography.labelSmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text(moduleStatus(id, s), style = MaterialTheme.typography.labelSmall, color = NexusColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
           }
-        }
-        val readyCds = if (ModuleId.AUTO_COLLECT in s.settings.enabledModules) s.readyCooldowns else emptyList()
-        if (readyCds.isNotEmpty()) {
-            Text("ГОТОВО К СБОРУ — нажми после сбора", style = MaterialTheme.typography.labelSmall, color = NexusColors.Gold)
-            readyCds.take(3).forEach { cd ->
-                Row(
-                    Modifier.clip(RoundedCornerShape(10.dp)).background(NexusColors.Success.copy(alpha = 0.16f))
-                        .clickable { actions.markCooldown(cd, say) }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("✓ ${cd.dispenser.name}", style = MaterialTheme.typography.labelMedium, color = NexusColors.TextPrimary, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text("забрал", style = MaterialTheme.typography.labelSmall, color = NexusColors.Success)
-                }
-            }
-        }
-        feedback?.let { Text("✓ $it", style = MaterialTheme.typography.labelSmall, color = NexusColors.Success, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-
-        val top = s.priorities.firstOrNull()
-        Column(Modifier.clip(RoundedCornerShape(14.dp)).background(NexusColors.Violet.copy(alpha = 0.18f)).padding(10.dp)) {
-            Text("ПРИОРИТЕТ", style = MaterialTheme.typography.labelSmall, color = NexusColors.VioletSoft)
-            Text(top?.title ?: "Нет задач", style = MaterialTheme.typography.titleSmall, color = NexusColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (top != null) Text(top.reason, style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        }
-
-        val spec = s.profile.specialization
-        Row {
-            Text("Улей: ", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
-            Text(spec?.title ?: "—", style = MaterialTheme.typography.bodySmall, color = NexusColors.pollen(spec?.color))
-            Spacer(Modifier.weight(1f))
-            Text("Поле: ", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary)
-            Text(s.topField?.field?.name?.removeSuffix(" Field") ?: "—", style = MaterialTheme.typography.bodySmall, color = NexusColors.Gold, maxLines = 1)
-        }
-
-        val forecast = s.bestForecast
-        val honey = forecast?.honey
-        if (forecast != null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (honey != null) "Прогноз: ${honeyRange(honey)}" else "Прогноз: нужны замеры",
-                    style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1
-                )
-                Text(honey?.quality?.short ?: "ИНДЕКС", style = MaterialTheme.typography.labelSmall, color = qualityColor(honey?.quality))
-            }
-        }
-        s.adaptiveChange?.takeIf { s.now - it.at < 10 * 60_000L }?.let {
-            Text("↻ ${it.reason}", style = MaterialTheme.typography.labelSmall, color = NexusColors.BlueSoft, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-
-        val fill = s.profile.bagFill
-        if (ModuleId.AUTO_CONVERT in s.settings.enabledModules && fill != null) {
-            Row {
-                Text("Рюкзак", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
-                Text(Format.percent(fill), style = MaterialTheme.typography.bodySmall, color = NexusColors.TextPrimary)
-            }
-            NexusProgress(fill.toFloat(), color = if (fill >= s.settings.convertThreshold) NexusColors.Danger else NexusColors.Blue, height = 5.dp)
-        }
-
-        if (ModuleId.AUTO_ITEMS in s.settings.enabledModules) {
-            s.activeBoosts.take(3).forEach { b ->
-                Row {
-                    Text(GameCatalog.item(b.itemId)?.name ?: b.itemId, style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text(Format.duration(b.remainingMs(now)), style = MaterialTheme.typography.bodySmall, color = NexusColors.Gold)
-                }
-            }
-        }
-
-        s.openSession?.let { session ->
-            Row {
-                Text("Сессия", style = MaterialTheme.typography.bodySmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f))
-                Text(Format.duration(session.durationMs(now)), style = MaterialTheme.typography.bodySmall, color = NexusColors.TextPrimary)
-            }
-        }
-
-        val modules = ModuleId.entries.filter { it in s.settings.enabledModules }
-        if (modules.isNotEmpty()) {
-            Spacer(Modifier.height(2.dp))
-            Text("МОДУЛИ", style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
-            modules.take(6).forEach { id ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(id.icon(), null, tint = id.accent(), modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(id.title, style = MaterialTheme.typography.labelSmall, color = NexusColors.TextSecondary, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text(moduleStatus(id, s), style = MaterialTheme.typography.labelSmall, color = NexusColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
         }
     }
 }

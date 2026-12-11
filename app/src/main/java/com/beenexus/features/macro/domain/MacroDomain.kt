@@ -14,8 +14,11 @@ enum class Dir(val code: String, val dx: Float, val dy: Float, val label: String
     }
 }
 
-/** Шаг движения: направление (null — стоять), длительность, прыжок в начале шага. */
-data class Move(val dir: Dir?, val ms: Long, val jump: Boolean = false)
+/** Действие в маршруте. CANNON — нажать кнопку действия у пушки и лететь (дальше шаги руления). */
+enum class RouteAction(val code: String) { CANNON("C") }
+
+/** Шаг движения: направление (null — стоять), длительность, прыжок в начале шага, действие. */
+data class Move(val dir: Dir?, val ms: Long, val jump: Boolean = false, val action: RouteAction? = null)
 
 enum class GatherPattern(val title: String) {
     SNAKE("Змейка"), SQUARE("Квадрат"), CIRCLE("Круг"), LINES("Линии")
@@ -50,6 +53,34 @@ object Patterns {
         }
     }
 
+    /**
+     * Поиск улья по спирали: шаги растут (1, 1, 2, 2, 3, 3…) с поворотом направо.
+     * После каждого шага макрос проверяет, видна ли надпись «Make Honey».
+     */
+    fun searchSpiral(stepMs: Long, steps: Int): List<Move> {
+        val dirs = listOf(Dir.RIGHT, Dir.UP, Dir.LEFT, Dir.DOWN)
+        return (0 until steps).map { i -> Move(dirs[i % 4], stepMs * (i / 2 + 1)) }
+    }
+
+    /**
+     * Расстановка спринклеров: ставим первый, затем отходим и ставим следующие,
+     * в конце возвращаемся в центр. null в списке — момент «поставить спринклер».
+     */
+    fun sprinklerLayout(count: Int, spacingMs: Long): List<Move?> {
+        if (count <= 0) return emptyList()
+        val out = mutableListOf<Move?>(null)
+        val dirs = listOf(Dir.RIGHT, Dir.UP, Dir.LEFT)
+        val back = mutableListOf<Move>()
+        for (i in 1 until count.coerceAtMost(4)) {
+            val d = dirs[i - 1]
+            out += Move(d, spacingMs)
+            out += null
+            back += Move(RouteParser.opposite(d), spacingMs)
+        }
+        out.addAll(back.reversed())
+        return out
+    }
+
     /** Смещение узора (в «секундах движения» по осям) — для теста сбалансированности. */
     fun drift(moves: List<Move>): Pair<Double, Double> =
         moves.fold(0.0 to 0.0) { (x, y), m -> if (m.dir == null) x to y else (x + m.dir.dx * m.ms / 1000.0) to (y + m.dir.dy * m.ms / 1000.0) }
@@ -72,6 +103,13 @@ object RouteParser {
             var jump = pendingJump
             if (token.startsWith("J+")) { jump = true; token = token.removePrefix("J+") }
             if (token == "J") { pendingJump = true; return@forEach }
+            if (token == "C" || token.startsWith("C:")) {
+                val wait = token.substringAfter(':', "1.5").replace(',', '.').toDoubleOrNull()?.coerceIn(0.0, 10.0)
+                if (wait == null) { errors += raw; return@forEach }
+                moves += Move(null, (wait * 1000).roundToLong(), jump, RouteAction.CANNON)
+                pendingJump = false
+                return@forEach
+            }
             val parts = token.split(':')
             val secs = parts.getOrNull(1)?.replace(',', '.')?.toDoubleOrNull()
             if (parts.size != 2 || secs == null || secs <= 0 || secs > 30) { errors += raw; return@forEach }
@@ -88,7 +126,7 @@ object RouteParser {
     }
 
     fun format(moves: List<Move>): String = moves.joinToString(", ") { m ->
-        val code = m.dir?.code ?: "W"
+        val code = if (m.action == RouteAction.CANNON) "C" else m.dir?.code ?: "W"
         (if (m.jump) "J+" else "") + code + ":" + String.format(Locale.US, "%.1f", m.ms / 1000.0).removeSuffix(".0")
     }
 
@@ -96,6 +134,9 @@ object RouteParser {
 
     /** Обратный путь: шаги в обратном порядке и противоположных направлениях (без Reset). */
     fun reverse(moves: List<Move>): List<Move> = moves.reversed().map { m -> m.copy(dir = m.dir?.let { opposite(it) }) }
+
+    /** Маршрут с пушкой нельзя пройти задом наперёд — нужен отдельный путь к улью. */
+    fun reversible(moves: List<Move>): Boolean = moves.none { it.action != null }
 
     fun opposite(d: Dir): Dir = when (d) {
         Dir.UP -> Dir.DOWN; Dir.DOWN -> Dir.UP; Dir.LEFT -> Dir.RIGHT; Dir.RIGHT -> Dir.LEFT
@@ -109,7 +150,8 @@ enum class CalPoint(val title: String, val hint: String, val required: Boolean) 
     JOYSTICK("Джойстик", "Место слева внизу, где ты держишь палец для ходьбы", true),
     TAP_AREA("Зона взмахов", "Пустое место справа, тап по нему = взмах инструментом", true),
     JUMP("Прыжок", "Кнопка прыжка справа внизу", false),
-    MAKE_HONEY("Make Honey", "Кнопка «Make Honey», которая появляется у улья", true)
+    MAKE_HONEY("Кнопка действия", "Кнопка внизу по центру: Make Honey у улья, выстрел у пушки", true),
+    SPRINKLER("Слот спринклера", "Слот хотбара, где лежит спринклер", false)
 }
 
 data class NPoint(val x: Float, val y: Float)
@@ -130,19 +172,23 @@ data class MacroConfig(
     val mode: MacroMode = MacroMode.FULL,
     /** null — поле выбирает Adaptive Smart Farm (если для него задан маршрут). */
     val fixedField: String? = null,
+    /** Сколько спринклеров ставить по прибытии на поле (0 — не ставить). */
+    val sprinklers: Int = 0,
     /** Маршрут «улей → поле». */
     val routes: Map<String, String> = emptyMap(),
     /** Необязательный маршрут «поле → улей»; если пусто — обратный к маршруту на поле. */
     val returnRoutes: Map<String, String> = emptyMap()
 ) {
     val missingPoints: List<CalPoint>
-        get() = CalPoint.entries.filter { it.required && it !in points }.filter { mode == MacroMode.FULL || it == CalPoint.JOYSTICK || it == CalPoint.TAP_AREA }
+        get() = (CalPoint.entries.filter { it.required && it !in points }
+            .filter { mode == MacroMode.FULL || it == CalPoint.JOYSTICK || it == CalPoint.TAP_AREA } +
+            listOfNotNull(CalPoint.SPRINKLER.takeIf { sprinklers > 0 && it !in points })).distinct()
 
     fun route(fieldId: String): List<Move>? = routes[fieldId]?.let { RouteParser.parse(it).moves.takeIf { m -> m.isNotEmpty() } }
 
     fun returnRoute(fieldId: String): List<Move>? =
         returnRoutes[fieldId]?.let { RouteParser.parse(it).moves.takeIf { m -> m.isNotEmpty() } }
-            ?: route(fieldId)?.let { RouteParser.reverse(it) }
+            ?: route(fieldId)?.takeIf { RouteParser.reversible(it) }?.let { RouteParser.reverse(it) }
 
     /** Компактное хранение в DataStore (строка «ключ=значение» по строкам). */
     fun encode(): String = buildString {
@@ -156,6 +202,7 @@ data class MacroConfig(
         appendLine("convertTimeout=$convertTimeoutSec")
         appendLine("mode=${mode.name}")
         fixedField?.let { appendLine("field=$it") }
+        appendLine("sprinklers=$sprinklers")
         routes.forEach { (f, r) -> appendLine("r.$f=${r.replace('\n', ',')}") }
         returnRoutes.forEach { (f, r) -> appendLine("b.$f=${r.replace('\n', ',')}") }
     }
@@ -184,6 +231,7 @@ data class MacroConfig(
                 convertTimeoutSec = kv["convertTimeout"]?.toIntOrNull()?.coerceIn(30, 900) ?: d.convertTimeoutSec,
                 mode = MacroMode.entries.firstOrNull { it.name == kv["mode"] } ?: d.mode,
                 fixedField = kv["field"],
+                sprinklers = kv["sprinklers"]?.toIntOrNull()?.coerceIn(0, 4) ?: 0,
                 routes = routes,
                 returnRoutes = back
             )

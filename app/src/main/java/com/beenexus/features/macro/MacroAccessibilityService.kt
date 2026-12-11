@@ -23,6 +23,7 @@ import com.beenexus.features.macro.domain.MacroMode
 import com.beenexus.features.macro.domain.Move
 import com.beenexus.features.macro.domain.NPoint
 import com.beenexus.features.macro.domain.Patterns
+import com.beenexus.features.macro.domain.RouteAction
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
@@ -136,6 +137,10 @@ class MacroAccessibilityService : AccessibilityService() {
             MacroRuntime.log("Нет маршрута к полю — задай его в разделе «Маршруты»")
             return
         }
+        if (cfg.mode == MacroMode.FULL && cfg.returnRoute(field!!) == null) {
+            MacroRuntime.log("Маршрут с пушкой: задай отдельный путь «поле → улей»")
+            return
+        }
         MacroRuntime.update { it.copy(fieldId = field) }
         MacroRuntime.log("Старт: ${cfg.mode.title}, поле ${GameCatalog.field(field)?.name ?: "текущее"}, узор ${cfg.pattern.title}")
         waitForRoblox()
@@ -143,6 +148,7 @@ class MacroAccessibilityService : AccessibilityService() {
         sessionId = appContainer.sessions.start(field, first?.honey, null)
 
         if (req.startAtHive && cfg.mode == MacroMode.FULL) travel(cfg, field!!, toField = true)
+        else placeSprinklers(cfg)
 
         while (coroutineContext.isActive) {
             val decision = gather(cfg)
@@ -206,16 +212,47 @@ class MacroAccessibilityService : AccessibilityService() {
         if (moves == null) { MacroRuntime.log("Нет маршрута для ${GameCatalog.field(fieldId)?.name}"); throw CancellationException() }
         MacroRuntime.update { it.copy(phase = if (toField) MacroPhase.TRAVEL else MacroPhase.RETURN) }
         moves.forEach { runMove(cfg, it, taps = false) }
+        if (toField) placeSprinklers(cfg)
+    }
+
+    /** Спринклеры по прибытии на поле: слот хотбара → поставить, отойти, следующий… и назад в центр. */
+    private suspend fun placeSprinklers(cfg: MacroConfig) {
+        if (cfg.sprinklers <= 0 || CalPoint.SPRINKLER !in cfg.points) return
+        MacroRuntime.log("Ставлю спринклеры: ${cfg.sprinklers}")
+        Patterns.sprinklerLayout(cfg.sprinklers, SPRINKLER_SPACING_MS).forEach { step ->
+            if (step == null) {
+                tap(cfg, CalPoint.SPRINKLER)
+                delay(800)
+            } else {
+                runMove(cfg, step, taps = false)
+            }
+        }
+    }
+
+    /**
+     * Привязка к улью: ищем на экране надпись «Make Honey». Если её нет — обходим по спирали,
+     * проверяя после каждого шага. Так ошибки маршрута не накапливаются от круга к кругу.
+     */
+    private suspend fun locateHive(cfg: MacroConfig): Pair<Float, Float>? {
+        findText(HIVE_WORDS)?.let { return it }
+        MacroRuntime.log("Надписи Make Honey не видно — ищу улей по спирали")
+        for (step in Patterns.searchSpiral(SEARCH_STEP_MS, SEARCH_STEPS)) {
+            runMove(cfg, step, taps = false)
+            delay(400)
+            findText(HIVE_WORDS)?.let { MacroRuntime.log("Улей найден"); return it }
+        }
+        return null
     }
 
     /** Make Honey и ожидание, пока пыльца переработается. false — к улью не дошли, макрос остановлен. */
     private suspend fun convert(cfg: MacroConfig): Boolean {
         MacroRuntime.update { it.copy(phase = MacroPhase.CONVERT) }
         val before = readHud()?.let { fillOf(it) } ?: MacroRuntime.state.value.fill
+        val hiveButton = locateHive(cfg)
         var reached: Boolean? = null
         repeat(2) { attempt ->
             if (reached == true) return@repeat
-            tap(cfg, CalPoint.MAKE_HONEY)
+            if (hiveButton != null) tapAt(hiveButton) else tap(cfg, CalPoint.MAKE_HONEY)
             delay(MacroBrain.HIVE_CHECK_MS)
             reached = MacroBrain.reachedHive(before, readHud()?.let { fillOf(it) })
             if (reached == false && attempt == 0) MacroRuntime.log("Пыльца не уменьшается — жму Make Honey ещё раз")
@@ -287,9 +324,23 @@ class MacroAccessibilityService : AccessibilityService() {
         dispatch(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build())
     }
 
+    private suspend fun tapAt(point: Pair<Float, Float>) {
+        waitForRoblox()
+        val path = Path().apply { moveTo(point.first, point.second) }
+        dispatch(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build())
+    }
+
     /** Один шаг: джойстик в направлении на время шага + тапы-взмахи (если [taps]). Делится на куски ≤ 2 с. */
     private suspend fun runMove(cfg: MacroConfig, move: Move, taps: Boolean) {
         if (move.jump) tap(cfg, CalPoint.JUMP)
+        if (move.action == RouteAction.CANNON) {
+            // Пушка: жмём кнопку действия (по надписи, если её видно), затем ждём взлёт; руление — следующими шагами.
+            val button = findText(CANNON_WORDS)
+            if (button != null) tapAt(button) else tap(cfg, CalPoint.MAKE_HONEY)
+            MacroRuntime.log("Пушка: выстрел")
+            delay(move.ms)
+            return
+        }
         val joystick = cfg.points[CalPoint.JOYSTICK]?.let { px(it) }
         val tapPoint = cfg.points[CalPoint.TAP_AREA]?.let { px(it) }
         val (w, h) = screen()
@@ -354,6 +405,34 @@ class MacroAccessibilityService : AccessibilityService() {
         return r
     }
 
+    /**
+     * Ищет надпись (например «Make Honey») в нижней части экрана и возвращает центр в координатах экрана.
+     * Нужен Android 11+ (снимок экрана службой).
+     */
+    private suspend fun findText(words: List<String>): Pair<Float, Float>? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        val bmp = capture() ?: return null
+        val top = (bmp.height * 0.4f).toInt()
+        val part = Bitmap.createBitmap(bmp, 0, top, bmp.width, bmp.height - top)
+        val (sw, sh) = screen()
+        val scaleX = sw / bmp.width
+        val scaleY = sh / bmp.height
+        bmp.recycle()
+        val rec = recognizer ?: return null
+        val result = suspendCancellableCoroutine<com.google.mlkit.vision.text.Text?> { cont ->
+            rec.process(InputImage.fromBitmap(part, 0))
+                .addOnSuccessListener { if (cont.isActive) cont.resume(it) }
+                .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+        }
+        part.recycle()
+        val line = result?.textBlocks?.flatMap { it.lines }?.firstOrNull { l ->
+            val t = l.text.lowercase()
+            words.any { t.contains(it) }
+        } ?: return null
+        val box = line.boundingBox ?: return null
+        return box.exactCenterX() * scaleX to (box.exactCenterY() + top) * scaleY
+    }
+
     private suspend fun capture(): Bitmap? {
         if (Build.VERSION.SDK_INT < 30) return null
         return suspendCancellableCoroutine { cont ->
@@ -395,5 +474,10 @@ class MacroAccessibilityService : AccessibilityService() {
         private const val SEGMENT_MS = 2_000L
         private const val TAP_MS = 40L
         private const val HUD_INTERVAL_MS = 5_000L
+        private const val SPRINKLER_SPACING_MS = 450L
+        private const val SEARCH_STEP_MS = 350L
+        private const val SEARCH_STEPS = 12
+        private val HIVE_WORDS = listOf("make honey", "honey")
+        private val CANNON_WORDS = listOf("cannon", "fire", "launch", "пушк")
     }
 }

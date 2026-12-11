@@ -192,6 +192,7 @@ fun MacroScreen(onBack: () -> Unit) {
                     GatherPattern.entries.forEach { p -> NexusChip(p.title, cfg.pattern == p, { vm.update { c -> c.copy(pattern = p) } }) }
                 }
                 SliderRow("Размер узора: ×${"%.1f".format(cfg.size)}", cfg.size, 0.4f..2.5f) { v -> vm.update { c -> c.copy(size = v) } }
+                SliderRow("Спринклеры по прибытии: ${cfg.sprinklers}", cfg.sprinklers.toFloat(), 0f..4f) { v -> vm.update { c -> c.copy(sprinklers = v.roundToInt()) } }
                 SliderRow("Взмахи: каждые ${cfg.tapIntervalMs} мс", cfg.tapIntervalMs.toFloat(), 150f..800f) { v -> vm.update { c -> c.copy(tapIntervalMs = v.toLong()) } }
                 if (cfg.mode == MacroMode.FULL) {
                     SliderRow("Конвертировать при ${(cfg.convertAt * 100).roundToInt()}% рюкзака", cfg.convertAt.toFloat(), 0.6f..1f) { v -> vm.update { c -> c.copy(convertAt = v.toDouble()) } }
@@ -237,13 +238,13 @@ fun MacroScreen(onBack: () -> Unit) {
                     NexusTextField(toText, { toText = it }, "Улей → ${GameCatalog.field(f)?.name}", singleLine = false)
                     val parsed = RouteParser.parse(toText)
                     Text(
-                        if (toText.isBlank()) "Например: U:3, J+UR:1.2, R:2 — направление:секунды, J — прыжок, W — ждать"
+                        if (toText.isBlank()) "Например: R:1.5, U:2, C, UR:3 — направление:секунды, J — прыжок, W — ждать, C — выстрел из пушки (дальше руление в полёте)"
                         else "${parsed.moves.size} шаг(ов), ${"%.1f".format(RouteParser.totalMs(parsed.moves) / 1000.0)} с" +
                             if (parsed.errors.isNotEmpty()) " · не понял: ${parsed.errors.joinToString()}" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (parsed.errors.isEmpty()) NexusColors.TextMuted else NexusColors.Warning
                     )
-                    NexusTextField(backText, { backText = it }, "Поле → улей (пусто = обратный путь)", singleLine = false)
+                    NexusTextField(backText, { backText = it }, "Поле → улей (пусто = обратный путь; с пушкой — обязательно)", singleLine = false)
                     Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         NexusButton("Сохранить", {

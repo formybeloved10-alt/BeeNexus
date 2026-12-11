@@ -59,6 +59,7 @@ import com.beenexus.design.NexusColors
 import com.beenexus.design.NexusTheme
 import com.beenexus.features.besthive.BestHiveScreen
 import com.beenexus.features.dashboard.DashboardScreen
+import com.beenexus.features.launch.LaunchScreen
 import com.beenexus.features.macro.MacroScreen
 import com.beenexus.features.modules.ModuleHost
 import com.beenexus.features.modules.ModulesScreen
@@ -75,8 +76,11 @@ enum class TopDestination(val route: String, val label: String, val icon: ImageV
     SETTINGS("settings", "Settings", Icons.Rounded.Settings)
 }
 
+/** Главный экран — кнопка запуска панели; остальное — «Расширенный режим». */
+const val LAUNCH_ROUTE = "launch"
+
 private fun NavHostController.navigateTop(route: String) = navigate(route) {
-    popUpTo(graph.findStartDestination().id) { saveState = true }
+    popUpTo(TopDestination.DASHBOARD.route) { saveState = true }
     launchSingleTop = true
     restoreState = true
 }
@@ -96,11 +100,11 @@ fun NexusApp() {
         NexusBackground {
             Scaffold(
                 containerColor = Color.Transparent,
-                bottomBar = { NexusBottomBar(current) { nav.navigateTop(it.route) } }
+                bottomBar = { if (route != LAUNCH_ROUTE) NexusBottomBar(current) { nav.navigateTop(it.route) } }
             ) { padding ->
                 NavHost(
                     navController = nav,
-                    startDestination = TopDestination.DASHBOARD.route,
+                    startDestination = LAUNCH_ROUTE,
                     modifier = Modifier.padding(padding),
                     enterTransition = { fadeIn(tween(duration)) + slideInVertically(tween(duration)) { it / 24 } },
                     exitTransition = { fadeOut(tween(duration / 2)) },
@@ -108,6 +112,7 @@ fun NexusApp() {
                     popExitTransition = { fadeOut(tween(duration / 2)) }
                 ) {
                     val openModule: (ModuleId) -> Unit = { nav.navigate("module/${it.name}") }
+                    composable(LAUNCH_ROUTE) { LaunchScreen(onAdvanced = { nav.navigate(TopDestination.DASHBOARD.route) }) }
                     composable(TopDestination.DASHBOARD.route) {
                         DashboardScreen(onOpenModule = openModule, onOpenRoute = { nav.navigateTop(it) })
                     }

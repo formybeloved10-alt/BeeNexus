@@ -31,6 +31,7 @@ import com.beenexus.MainActivity
 import com.beenexus.R
 import com.beenexus.appContainer
 import com.beenexus.design.NexusTheme
+import com.beenexus.features.macro.domain.CalPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,6 +57,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     private var params: WindowManager.LayoutParams? = null
     private var showRequested = false
     private var snapAnimator: ValueAnimator? = null
+    private var calibrationView: ComposeView? = null
 
     /** Режим панели: кружок, развёрнутая панель или спрятанный язычок у края экрана. */
     private val mode = MutableStateFlow(PanelMode.BUBBLE)
@@ -161,6 +163,7 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
                             onSize = this@OverlayService::onPanelSize,
                             onOpenApp = this@OverlayService::openApp,
                             actions = actions,
+                            onCalibrate = this@OverlayService::showCalibration,
                             onClose = { stopSelf() }
                         )
                     }
@@ -172,6 +175,61 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
             } catch (e: Exception) {
                 // BadTokenException / SecurityException: разрешение пропало между проверкой и показом.
                 stopSelf()
+            }
+        }
+    }
+
+    /** Полноэкранный слой калибровки поверх игры. */
+    private fun showCalibration() {
+        if (calibrationView != null) return
+        val wm = windowManager ?: return
+        lifecycleScope.launch {
+            val container = appContainer
+            val cfg = container.settings.macroConfig.first()
+            setMode(PanelMode.HIDDEN)
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+            val close: () -> Unit = {
+                calibrationView?.let { v -> runCatching { wm.removeView(v) } }
+                calibrationView = null
+                setMode(PanelMode.EXPANDED)
+            }
+            val view = ComposeView(this@OverlayService).apply {
+                setViewTreeLifecycleOwner(this@OverlayService)
+                setViewTreeSavedStateRegistryOwner(this@OverlayService)
+                setViewTreeViewModelStoreOwner(this@OverlayService)
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+                setContent {
+                    NexusTheme {
+                        CalibrationLayer(
+                            initial = cfg.points,
+                            order = listOf(CalPoint.JOYSTICK, CalPoint.TAP_AREA, CalPoint.JUMP, CalPoint.MAKE_HONEY, CalPoint.SPRINKLER),
+                            onDone = { pts ->
+                                lifecycleScope.launch {
+                                    val fresh = container.settings.macroConfig.first()
+                                    container.settings.saveMacroConfig(fresh.copy(points = fresh.points + pts))
+                                }
+                                close()
+                            },
+                            onCancel = close
+                        )
+                    }
+                }
+            }
+            try {
+                wm.addView(view, lp)
+                calibrationView = view
+            } catch (e: Exception) {
+                setMode(PanelMode.EXPANDED)
             }
         }
     }
@@ -264,6 +322,8 @@ class OverlayService : LifecycleService(), SavedStateRegistryOwner, ViewModelSto
     }
 
     override fun onDestroy() {
+        calibrationView?.let { v -> runCatching { windowManager?.removeView(v) } }
+        calibrationView = null
         snapAnimator?.cancel()
         snapAnimator = null
         appContainer.screenshots.detach("overlay")

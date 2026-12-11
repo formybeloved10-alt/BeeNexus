@@ -70,6 +70,13 @@ class OverlayActions(private val c: AppContainer, private val scope: CoroutineSc
             .take(5)
             .map { it to (s.inventory[it.id] ?: 0) }
 
+    /** Настройки макроса для вкладки «Макрос» на панели. */
+    val macroConfig: kotlinx.coroutines.flow.Flow<com.beenexus.features.macro.domain.MacroConfig> get() = c.settings.macroConfig
+
+    fun updateMacro(transform: (com.beenexus.features.macro.domain.MacroConfig) -> com.beenexus.features.macro.domain.MacroConfig) = scope.launch {
+        c.settings.saveMacroConfig(transform(c.settings.macroConfig.first()))
+    }
+
     companion object {
         private const val FRESH_MS = 10 * 60_000L
     }
