@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -38,6 +41,22 @@ jobs:
           name: BeeNexus-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/debug/app-debug.apk BeeNexus.apk
+
+      # Прямая ссылка для телефона: Releases → latest → BeeNexus.apk
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" BeeNexus.apk \
+            --repo "${{ github.repository }}" \
+            --title "BEE NEXUS 1.1.0 (сборка ${{ github.run_number }})" \
+            --notes "Debug APK, собран GitHub Actions из коммита ${{ github.sha }}." \
+            --latest
 
       - name: Upload test reports
         if: always()
