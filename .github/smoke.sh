@@ -8,22 +8,22 @@ TEST_APK=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb install -r $APK
 adb install -r $TEST_APK
 echo "===== INSTRUMENTED RUNTIME TESTS ====="
-adb shell am instrument -w -r com.eclipse.client.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/instr.txt | grep -E "INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|OK \(|FAILURES|Tests run" | head -60
+timeout 300 adb shell am instrument -w -r com.eclipse.client.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/instr.txt | grep -E "INSTRUMENTATION_STATUS: (test|stack)=|INSTRUMENTATION_STATUS_CODE|OK \(|FAILURES|Tests run" | head -60
 TEST_OK=0
 grep -q "^OK (" /tmp/instr.txt && TEST_OK=1
 adb logcat -c
 (adb logcat -v time > /tmp/logcat.txt 2>&1 &)
-adb shell am start -W -n $PKG/com.eclipse.MainActivity
+timeout 90 adb shell am start -W -n $PKG/com.eclipse.MainActivity
 sleep 8
 echo "===== PROCESS AFTER LAUNCH ====="
-adb shell pidof $PKG || echo "PROCESS NOT RUNNING"
-adb logcat -d -b crash
+timeout 30 adb shell pidof $PKG || echo "PROCESS NOT RUNNING"
+timeout 30 adb logcat -d -b crash
 echo "===== MONKEY ====="
-adb shell am start -n $PKG/com.eclipse.MainActivity
+timeout 30 adb shell am start -n $PKG/com.eclipse.MainActivity
 sleep 4
-adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 0 --throttle 250 -s 7 -v 1500 2>&1 | tail -20
+timeout 600 adb shell monkey -p $PKG --pct-syskeys 0 --pct-appswitch 0 --throttle 250 -s 7 -v 1500 2>&1 | tail -20
 MONKEY_CRASH=0
-adb logcat -d -b crash | tee /tmp/crash.txt
+timeout 30 adb logcat -d -b crash | tee /tmp/crash.txt
 if grep -q "FATAL EXCEPTION" /tmp/crash.txt; then MONKEY_CRASH=1; fi
 echo "===== LOGCAT (app errors) ====="
 grep -E "AndroidRuntime|FATAL|UnsatisfiedLink|com.eclipse" /tmp/logcat.txt | head -80
