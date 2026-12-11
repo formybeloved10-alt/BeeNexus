@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -68,6 +69,13 @@ fun MacroTab(actions: OverlayActions, say: (String) -> Unit, onHide: () -> Unit,
             }
             QuickChipPublic("🎯 Калибровка", NexusColors.Gold, Modifier.weight(1f)) { onCalibrate() }
         }
+        QuickChipPublic("🦘 Тест прыжка (через 2 с)", NexusColors.Glass, Modifier.fillMaxWidth()) {
+            when {
+                rt.running -> say("Сначала останови макрос")
+                MacroRuntime.start(MacroRequest.TestJump) -> { say("Смотри на персонажа: через 2 с прыжок"); onHide() }
+                else -> say("Включи службу макроса")
+            }
+        }
         if (missing.isNotEmpty()) {
             Text("Нужно откалибровать: ${missing.joinToString { it.title }}", style = MaterialTheme.typography.labelSmall, color = NexusColors.Warning)
         }
@@ -109,6 +117,8 @@ fun MacroTab(actions: OverlayActions, say: (String) -> Unit, onHide: () -> Unit,
             Stepper("Скорость", cfg.speed.toInt().toString(),
                 minus = { actions.updateMacro { it.copy(speed = (it.speed - 1).coerceAtLeast(RouteParser.MIN_SPEED)) } },
                 plus = { actions.updateMacro { it.copy(speed = (it.speed + 1).coerceAtMost(RouteParser.MAX_SPEED)) } })
+            Text("В Roblox: ≡ → Настройки → «Режим камеры» = Классический (Classic), Shift Lock выключен — иначе камера уезжает и персонаж ходит кругами.",
+                style = MaterialTheme.typography.labelSmall, color = NexusColors.Warning)
             Text("Перед СТАРТОМ: встань у своего улья, камера смотрит на улей. Улей №1 — ближний к пушке; номер уточнится сам.",
                 style = MaterialTheme.typography.labelSmall, color = NexusColors.TextMuted)
         }

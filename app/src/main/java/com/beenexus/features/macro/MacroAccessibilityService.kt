@@ -121,6 +121,7 @@ class MacroAccessibilityService : AccessibilityService() {
                 when (request) {
                     is MacroRequest.Run -> runMacro(request)
                     is MacroRequest.TestRoute -> testRoute(request)
+                    is MacroRequest.TestJump -> testJump()
                 }
             } catch (e: CancellationException) {
                 // штатная остановка
@@ -158,6 +159,7 @@ class MacroAccessibilityService : AccessibilityService() {
             return
         }
         MacroRuntime.update { it.copy(fieldId = field) }
+        MacroRuntime.log("Важно: в настройках Roblox «Режим камеры» = Классический, Shift Lock выключен")
         MacroRuntime.log("Старт: ${cfg.mode.title}, поле ${GameCatalog.field(field)?.name ?: "текущее"} (${field?.let { cfg.routeSource(it) } ?: "—"}), улей №${cfg.hiveSlot}, скорость ${cfg.speed.toInt()}")
         waitForRoblox()
         val first = readHud()
@@ -190,6 +192,22 @@ class MacroAccessibilityService : AccessibilityService() {
             MacroRuntime.update { it.copy(fieldId = next) }
             travel(fresh, next, toField = true)
         }
+    }
+
+    /** Проверка калибровки: через 2 с прыжок, затем двойной прыжок (парашют работает только в воздухе после пушки). */
+    private suspend fun testJump() {
+        val cfg = config()
+        if (CalPoint.JUMP !in cfg.points) { MacroRuntime.log("Прыжок не откалиброван"); return }
+        MacroRuntime.update { it.copy(phase = MacroPhase.TEST) }
+        waitForRoblox()
+        delay(2_000)
+        MacroRuntime.log("Тест: прыжок")
+        tap(cfg, CalPoint.JUMP)
+        delay(1_500)
+        MacroRuntime.log("Тест: прыжок с движением вперёд")
+        runMove(cfg, Move(Dir.UP, 900, jumps = 1), taps = false)
+        releaseJoystick()
+        MacroRuntime.log("Тест прыжка завершён. Если персонаж не прыгнул — откалибруй «Прыжок» заново, точно по кнопке")
     }
 
     private suspend fun testRoute(req: MacroRequest.TestRoute) {
@@ -383,7 +401,7 @@ class MacroAccessibilityService : AccessibilityService() {
         releaseJoystick()
         val (x, y) = px(p)
         val path = Path().apply { moveTo(x, y) }
-        dispatch(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 60)).build())
+        dispatch(GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, BUTTON_MS)).build())
     }
 
     private suspend fun tapAt(point: Pair<Float, Float>) {
@@ -495,13 +513,13 @@ class MacroAccessibilityService : AccessibilityService() {
         if (move.press) {
             val p = promptPoint?.takeIf { System.currentTimeMillis() - promptAt < PROMPT_FRESH_MS }
                 ?: cfg.points[CalPoint.MAKE_HONEY]?.let { px(it) }
-            p?.let { out += GestureDescription.StrokeDescription(Path().apply { moveTo(it.first, it.second) }, 0, TAP_MS) }
+            p?.let { out += GestureDescription.StrokeDescription(Path().apply { moveTo(it.first, it.second) }, 0, BUTTON_MS) }
         }
         val jump = cfg.points[CalPoint.JUMP]?.let { px(it) }
         if (jump != null) {
-            val start = if (move.press) 120L else 0L
+            val start = if (move.press) 160L else 0L
             repeat(move.jumps.coerceIn(0, 3)) { i ->
-                out += GestureDescription.StrokeDescription(Path().apply { moveTo(jump.first, jump.second) }, start + i * JUMP_GAP_MS, TAP_MS)
+                out += GestureDescription.StrokeDescription(Path().apply { moveTo(jump.first, jump.second) }, start + i * JUMP_GAP_MS, BUTTON_MS)
             }
         }
         return out
@@ -701,11 +719,13 @@ class MacroAccessibilityService : AccessibilityService() {
         private const val LEAD_MS = 45L
         private const val CANCEL_WINDOW_MS = 6_000L
         private const val CANCEL_LIMIT = 5
-        private const val JUMP_GAP_MS = 190L
+        private const val JUMP_GAP_MS = 260L
         private const val PROMPT_FRESH_MS = 8_000L
         private const val HIVE_STEP_TILES = 1.5
         private const val HIVE_MAX_TILES = 72.0
-        private const val TAP_MS = 40L
+        private const val TAP_MS = 50L
+        /** Кнопки (прыжок, действие) жмём дольше: Roblox может не заметить слишком короткое касание. */
+        private const val BUTTON_MS = 110L
         private const val HUD_INTERVAL_MS = 5_000L
         private const val SPRINKLER_SPACING_MS = 450L
         private const val SEARCH_STEP_MS = 350L

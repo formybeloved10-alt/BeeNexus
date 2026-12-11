@@ -24,6 +24,8 @@ sealed interface MacroRequest {
     data class Run(val startAtHive: Boolean) : MacroRequest
     /** Проверка маршрута: [back] — с поля к улью. */
     data class TestRoute(val fieldId: String, val back: Boolean) : MacroRequest
+    /** Проверка кнопки прыжка. */
+    data object TestJump : MacroRequest
 }
 
 data class MacroState(
