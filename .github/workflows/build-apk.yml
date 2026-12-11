@@ -12,13 +12,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
+      # Android SDK уже установлен на ubuntu-latest (ANDROID_HOME); недостающие платформы AGP докачает сам.
+      - name: Android SDK info
+        run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms" || true
 
       - name: Gradle
         uses: gradle/actions/setup-gradle@v4
